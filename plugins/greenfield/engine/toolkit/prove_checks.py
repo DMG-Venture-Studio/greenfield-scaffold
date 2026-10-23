@@ -1,9 +1,11 @@
 """Prove every check still refuses what it exists to refuse.
 
 Each plant in the plants file is one violation: a line appended to a file or a file created. The runner
-checks the clean tree passes every check, applies one plant, runs the checks, requires the named check to
-fail with the expected text, and restores the tree before the next plant, even when a check crashes. Run it
-in CI on a schedule: a check that stops failing on its plant has been switched off, whoever did it.
+checks the clean tree passes every check a plant names, applies one plant, runs that plant's named check and
+no other, requires it to fail with the expected text, and restores the tree before the next plant, even when
+the check crashes; after the last plant the named checks run once more, so a plant that left residue is
+caught. Run it in CI on a schedule: a check that stops failing on its plant has been switched off, whoever
+did it.
 """
 
 import os
@@ -90,25 +92,38 @@ def _verdict(plant: Table, failed: dict[str, str]) -> str | None:
     return None
 
 
+def _named_check(plant: Table) -> str | None:
+    """The name of the check the plant expects to fail, when it has one."""
+    expect = plant.get("expect")
+    return str(expect["check"]) if isinstance(expect, dict) and "check" in expect else None
+
+
 def main(argv: list[str]) -> int:
     """Run the plants file given on the command line against the tree that holds it."""
     plants_file = Path(argv[0]).resolve()
     root = plants_file.parent
     spec = tomllib.loads(plants_file.read_text())
     checks, plants = spec["check"], spec["plant"]
-    baseline = _run_checks(root, checks)
+    by_name = {str(check["name"]): check for check in checks}
+    # Only the checks some plant names are run: a check in the file no plant names proves nothing here.
+    named = [check for name, check in by_name.items() if any(_named_check(p) == name for p in plants)]
+    baseline = _run_checks(root, named)
     if baseline:
         detail = "".join(f"--- {name}\n{output}\n" for name, output in baseline.items())
         sys.stderr.write(f"the clean tree fails {sorted(baseline)}; fix it before proving checks\n{detail}")
         return 1
     problems = []
     for plant in plants:
-        with _planted(root, plant):
-            reason = _verdict(plant, _run_checks(root, checks))
+        name = _named_check(plant)
+        if name is not None and name not in by_name:
+            reason: str | None = f"{name} is not a check of this file"
+        else:
+            with _planted(root, plant):
+                reason = _verdict(plant, _run_checks(root, [by_name[name]] if name else []))
         print(f"{'caught' if reason is None else 'MISSED'}  {plant['label']}")
         if reason:
             problems.append(f"{plant['label']}: {reason}")
-    if _run_checks(root, checks):
+    if _run_checks(root, named):
         problems.append("the tree did not come back clean after the plants")
     sys.stderr.write("".join(f"{p}\n" for p in problems))
     return 1 if problems else 0
