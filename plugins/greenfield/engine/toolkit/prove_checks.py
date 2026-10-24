@@ -103,7 +103,7 @@ def main(argv: list[str]) -> int:
     plants_file = Path(argv[0]).resolve()
     root = plants_file.parent
     spec = tomllib.loads(plants_file.read_text())
-    checks, plants = spec["check"], spec["plant"]
+    checks, plants = spec.get("check", []), spec.get("plant", [])  # a file with no plants passes
     by_name = {str(check["name"]): check for check in checks}
     # Only the checks some plant names are run: a check in the file no plant names proves nothing here.
     named = [check for name, check in by_name.items() if any(_named_check(p) == name for p in plants)]

@@ -69,6 +69,7 @@ def run_fixture(fixture: Path, base: Path, *, web: bool) -> dict[str, object]:
         raise SystemExit(f"the harness audit finds the scaffold's own docs wanting in {project}:\n{serious}")
     report: dict[str, object] = {
         "files": len(sh("git ls-files", project).stdout.split()),
+        "contract plants": prove(project, "plants-contracts.toml"),
         "python plants": prove(project, "plants.toml"),
     }
     if web and spec["surfaces"].get("web"):

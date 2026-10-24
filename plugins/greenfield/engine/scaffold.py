@@ -38,7 +38,7 @@ import spec  # noqa: E402
 import web  # noqa: E402
 from intake import IntakeError, Project, load  # noqa: E402
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 TOOLKIT = HERE / "toolkit"
 IGNORABLE = {".git", ".DS_Store"}
 
@@ -96,7 +96,11 @@ def build(p: Project, intake_path: Path, doc_paths: list[Path], stage: Path) -> 
     for doc, name in zip(doc_paths, briefs, strict=True):
         shutil.copyfile(doc, stage / "docs" / "decisions" / "sources" / name)
     parsed = tomllib.loads((stage / "project-spec.toml").read_text())
-    (stage / "contracts.toml").write_text(_renderer().render(parsed, stage / "src" / p.package))
+    renderer = _renderer()
+    (stage / "contracts.toml").write_text(renderer.render(parsed, stage / "src" / p.package))
+    (stage / renderer.PLANTS_FILE).write_text(
+        renderer.render_plants(parsed, stage / "src" / p.package, stage, "contracts.toml")
+    )
     return briefs
 
 
