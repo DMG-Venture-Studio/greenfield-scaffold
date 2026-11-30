@@ -1,7 +1,8 @@
 """Mirror a harness audit report into GitHub issues with the gh CLI.
 
 One rollup issue whose comments are the dated review log, and one issue per finding at or above a severity,
-deduplicated by the finding's id and closed when the finding disappears. Standard library only.
+deduplicated by the finding's id and closed when the finding disappears. A finding that comes back reopens its
+old issue, unless a person closed that issue as not planned: then it stays closed. Standard library only.
 
 Usage: python harness_issues.py report.json [--findings auditor.json] [--min-severity high] [--max-new 5]
        [--dry-run]
@@ -24,7 +25,9 @@ ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 MARK = re.compile(r"<!-- harness-finding: ([0-9a-f]{10}) -->")
 METRICS_MARK = re.compile(r"<!-- harness-metrics: (\{.*?\}) -->", re.DOTALL)
 # gh subcommands that change the repository, and so are only printed in a dry run.
-WRITES = ("create", "edit", "close", "comment")
+WRITES = ("create", "edit", "close", "comment", "reopen")
+LIMIT = 5000  # issues read in one listing; reaching it stops the run instead of syncing from a partial view
+DECLINED = "NOT_PLANNED"  # how GitHub records an issue a person closed as not planned
 
 
 def gh(*args: str, stdin: str | None = None, dry: bool = False) -> str:
@@ -38,12 +41,16 @@ def gh(*args: str, stdin: str | None = None, dry: bool = False) -> str:
     return done.stdout
 
 
-def open_issues(label: str) -> list[dict]:
-    """The open issues carrying a label, with their number, title and body."""
-    out = gh(
-        "issue", "list", "--label", label, "--state", "open", "--limit", "200", "--json", "number,title,body"
-    )
-    return json.loads(out or "[]")
+def issues(label: str, state: str = "open") -> list[dict]:
+    """The issues carrying a label, with their number, title, body and how they stand."""
+    fields = "number,title,body,state,stateReason"
+    out = gh("issue", "list", "--label", label, "--state", state, "--limit", str(LIMIT), "--json", fields)
+    found = json.loads(out or "[]")
+    if len(found) >= LIMIT:
+        raise SystemExit(
+            f"{LIMIT} or more issues carry the label {label!r}; refusing to sync from a partial list"
+        )
+    return found
 
 
 def ensure_labels(*, dry: bool) -> None:
@@ -72,14 +79,23 @@ def finding_body(f: dict, head: str) -> str:
     )
 
 
-def _tracked_issues() -> dict[str, int]:
-    """The open finding issues, keyed by the finding id their body marks."""
-    tracked = {}
-    for issue in open_issues(LABEL):
+def _tracked_issues() -> dict[str, dict]:
+    """The finding issues, open and closed, keyed by the finding id their body marks; an open one wins."""
+    tracked: dict[str, dict] = {}
+    for issue in issues(LABEL, "all"):
         m = MARK.search(issue["body"] or "")
-        if m:
-            tracked[m.group(1)] = issue["number"]
+        if m and (m.group(1) not in tracked or issue["state"] == "OPEN"):
+            tracked[m.group(1)] = issue
     return tracked
+
+
+def _returned(finding_id: str, tracked: dict[str, dict], head: str, *, dry: bool) -> bool:
+    """Reopen the closed issue of a finding that is back; False when a person closed it as not planned."""
+    issue = tracked[finding_id]
+    if issue["state"] == "OPEN" or issue.get("stateReason") == DECLINED:
+        return False
+    gh("issue", "reopen", str(issue["number"]), "--comment", f"Reported again at `{head}`.", dry=dry)
+    return True
 
 
 def sync(report: dict, extra: list[dict], min_sev: str, max_new: int, *, dry: bool) -> dict:
@@ -88,15 +104,19 @@ def sync(report: dict, extra: list[dict], min_sev: str, max_new: int, *, dry: bo
     findings = [f for f in report["findings"] + extra if ORDER[f["severity"]] <= ORDER[min_sev]]
     current = {f["id"]: f for f in findings}
     tracked = _tracked_issues()
-    created = closed = 0
-    for fid, number in tracked.items():
+    created = closed = reopened = 0
+    still_open = {fid: issue["number"] for fid, issue in tracked.items() if issue["state"] == "OPEN"}
+    for fid, number in still_open.items():
         if fid not in current:
             resolved = f"Resolved: not reported at `{report['head']}`."
             gh("issue", "comment", str(number), "--body", resolved, dry=dry)
-            gh("issue", "close", str(number), dry=dry)
+            gh("issue", "close", str(number), "--reason", "completed", dry=dry)
             closed += 1
     for f in sorted(findings, key=lambda f: ORDER[f["severity"]]):
-        if f["id"] in tracked or created >= max_new:
+        if f["id"] in tracked:
+            reopened += _returned(f["id"], tracked, report["head"], dry=dry)
+            continue
+        if created >= max_new:
             continue
         title = f"[harness] {f['message'][:110]}"
         gh(
@@ -112,7 +132,13 @@ def sync(report: dict, extra: list[dict], min_sev: str, max_new: int, *, dry: bo
             dry=dry,
         )
         created += 1
-    return {"created": created, "closed": closed, "open_before": len(tracked), "eligible": len(findings)}
+    return {
+        "created": created,
+        "closed": closed,
+        "reopened": reopened,
+        "open_before": len(still_open),
+        "eligible": len(findings),
+    }
 
 
 def rollup(report: dict, markdown: str, outcome: dict, *, dry: bool) -> None:
@@ -128,14 +154,14 @@ def rollup(report: dict, markdown: str, outcome: dict, *, dry: bool) -> None:
         "Weekly harness audit. The latest report is below; each comment is one week's entry."
         f"\n\n{markdown}\n\n<!-- harness-metrics: {metrics} -->"
     )
-    issues = open_issues(ROLLUP_LABEL)
+    rollups = issues(ROLLUP_LABEL)
     entry = (
         f"Audit at `{report['head']}` ({report['generated']}): {len(report['findings'])} findings; "
         f"issues created {outcome['created']}, closed {outcome['closed']}.\n\n"
         + "\n".join(f"- {k}: {v}" for k, v in report["metrics"].items())
     )
-    if issues:
-        number = str(issues[0]["number"])
+    if rollups:
+        number = str(rollups[0]["number"])
         gh("issue", "edit", number, "--body-file", "-", stdin=body, dry=dry)
         gh("issue", "comment", number, "--body-file", "-", stdin=entry, dry=dry)
     else:
@@ -155,7 +181,7 @@ def rollup(report: dict, markdown: str, outcome: dict, *, dry: bool) -> None:
 
 def baseline_from_rollup(out: Path) -> bool:
     """Write the metrics stored in the rollup issue to a file; False when there are none."""
-    for issue in open_issues(ROLLUP_LABEL):
+    for issue in issues(ROLLUP_LABEL):
         m = METRICS_MARK.search(issue["body"] or "")
         if m:
             out.write_text(m.group(1))

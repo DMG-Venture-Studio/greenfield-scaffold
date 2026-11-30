@@ -44,6 +44,8 @@ at once (exit 3).
     "database": "postgres"
   },
   "repo": {"org": "DMG-Venture-Studio", "name": "billing", "visibility": "private", "remote": "to-create"},
+  "people": [{"name": "Ada", "github": "ada-l"}],
+  "delivery": {"sources": ["sentry", "railway"]},
   "surfaces": ["cli", "http", "mcp", "jobs", "agent_tools", "web"],
   "externals": {"surface_frameworks": {"cli": "typer", "http": "fastapi", "mcp": "fastmcp"}, "lazy": ["anthropic"]},
   "nouns": [
@@ -69,6 +71,9 @@ at once (exit 3).
 | `project.package` | `snake_case` Python import name; never `utils`, `core`, `lib` or another forbidden name. |
 | `project.database` | `postgres` (driver psycopg), `sqlite` (driver sqlite3) or `none` (no noun may own tables). |
 | `repo.remote` | `created` (the skill made it), `to-create` (the first session runs `gh repo create`) or `none`. Omit `org` for no remote. |
+| `people` | Optional. Each person who works in the GitHub repository, owner first: `name` and `github` (the username, with or without `@`). The first is named in `.github/CODEOWNERS`. None listed: no CODEOWNERS file. |
+| `delivery.sources` | Optional. Slugs of the outside services that file reports (`sentry`, `railway`). Each becomes a `source:<slug>` label in `.github/provision.toml`, beside `needs-triage`. |
+| `delivery.environments` | Optional. Deployment environments to create on GitHub. Omitted: `staging` (what `main` holds) and `production` (a version tag on `main`). |
 | `surfaces` | At least one of `cli`, `http`, `mcp`, `jobs`, `agent_tools`; `web` needs `http`. |
 | `externals.surface_frameworks` | Defaults `cli: typer`, `http: fastapi`, `mcp: fastmcp`. Each library gets a one-home contract on its first import. |
 | `externals.lazy` | Heavy SDKs that may only be imported inside a function (ruff's `banned-module-level-imports`). |

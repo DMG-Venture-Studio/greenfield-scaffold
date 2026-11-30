@@ -66,6 +66,8 @@ REMOTES = ("created", "to-create", "none")
 PASCAL = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+GITHUB_USER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+ENVIRONMENTS = ("staging", "production")  # main is staging; production is a version tag on main
 
 
 class IntakeError(Exception):
@@ -103,6 +105,14 @@ class Adapter:
 
 
 @dataclass(frozen=True)
+class Person:
+    """Someone who works in the GitHub repository; the first one listed owns the shared files."""
+
+    name: str
+    github: str
+
+
+@dataclass(frozen=True)
 class Project:
     name: str
     slug: str
@@ -128,6 +138,9 @@ class Project:
     owner_writing: str
     repo: dict[str, str]
     harness: dict[str, str] = field(default_factory=dict)
+    people: tuple[Person, ...] = ()
+    sources: tuple[str, ...] = ()
+    environments: tuple[str, ...] = ENVIRONMENTS
 
     @property
     def py_surfaces(self) -> tuple[str, ...]:
@@ -352,6 +365,33 @@ def _repo(raw: dict, problems: list[str]) -> dict[str, str]:
     return repo
 
 
+def _people(raw: object, problems: list[str]) -> list[Person]:
+    """The people with a GitHub account who will work in the repository, owner first."""
+    people = []
+    for row in raw if isinstance(raw, list) else []:
+        name, github = _text(row, "name"), _text(row, "github").removeprefix("@")
+        if not name:
+            problems.append(f"people: {github or 'an entry'} has no name")
+        if not GITHUB_USER.match(github):
+            problems.append(f"people: {name or 'an entry'}: github {github!r} is not a GitHub username")
+        people.append(Person(name, github))
+    handles = [person.github.lower() for person in people]
+    problems += [f"people: {h} is listed twice" for h in sorted(set(handles)) if handles.count(h) > 1]
+    return people
+
+
+def _delivery(raw: dict, problems: list[str]) -> tuple[list[str], list[str]]:
+    """The senders of inbound reports (each gets a source label) and the deployment environments."""
+    sources = _strs(raw.get("sources"))
+    problems += [f"delivery: source {s!r} must be a lowercase hyphenated slug" for s in sources if not SLUG.match(s)]
+    problems += [f"delivery: source {s} is listed twice" for s in sorted(set(sources)) if sources.count(s) > 1]
+    environments = _strs(raw.get("environments")) if "environments" in raw else list(ENVIRONMENTS)
+    problems += [
+        f"delivery: environment {e!r} must be a lowercase hyphenated slug" for e in environments if not SLUG.match(e)
+    ]
+    return sources, environments
+
+
 def _homes(driver: str | None, adapters: list[Adapter], frameworks: dict[str, str], problems: list[str]) -> None:
     """One outside package, one home: two homes for one package leave no import legal."""
     homes = ([(driver, "the database driver")] if driver else []) + [(a.wraps, f"adapter {a.name}") for a in adapters]
@@ -418,6 +458,8 @@ def load(path: Path) -> Project:
     if addons["serial_build"] and not _text(owner, "name"):
         problems.append("owner.name is required with serial_build: the person who runs each demo")
     repo = _repo(raw.get("repo", {}), problems)
+    people = _people(raw.get("people", []), problems)
+    sources, environments = _delivery(raw.get("delivery", {}), problems)
     driver = _text(externals, "database_driver") or DATABASES.get(database)
     _homes(driver, adapters, frameworks, problems)
     problems += [
@@ -453,4 +495,7 @@ def load(path: Path) -> Project:
         owner_writing=_text(owner, "writing"),
         repo=repo,
         harness=harness,
+        people=tuple(people),
+        sources=tuple(sources),
+        environments=tuple(environments),
     )

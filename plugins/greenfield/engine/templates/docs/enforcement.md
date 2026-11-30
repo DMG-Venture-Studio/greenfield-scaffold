@@ -21,8 +21,8 @@ says how they are owned, proven and kept, and what the first Claude Code session
    reviewer's report. Hooks are not pinned by digest: a digest inside a check makes every hook edit a check
    change, while a plant proves the hook works without freezing its file.
 6. **One local stage, then push and CI.** Each check runs with the same command at one local stage (the
-   edit hook, the end of a turn, or the commit hook), again at push, and in CI, which branch protection
-   requires. A check repeated at every local stage costs every session time and catches nothing new; the
+   edit hook, the end of a turn, or the commit hook), again at push, and in CI, which the rule on the default
+   branch requires. A check repeated at every local stage costs every session time and catches nothing new; the
    harness audit flags it. Plugins do not load in cloud sessions, so a scheduled cloud run is held by the
    git hooks and CI, never by a plugin's hooks alone.
 7. **The agent's context is held to a budget.** What loads into every session, what instruction files make
@@ -60,9 +60,9 @@ bring one in.
 
 | Owner | Delivers | Why there |
 |---|---|---|
-| Scaffolder (deterministic) | `project-spec.toml`; the directory skeleton; the starters (`ruff.toml`, rendered contracts, web configs); the plants for every starter check; these documents; the first decision record; the bootstrap prompt | Same on every project; no judgment needed once the spec is confirmed. |
-| Shared toolkit (versioned, pinned in `tools/toolkit/`) | `render_import_contracts.py`, `prove_checks.py`, `harness_audit.py`, `harness_issues.py`; later the debt ratchet, the one-home check, the ways-in reader, the agent-rules renderer and the new-module guard | Project-independent and easy to get subtly wrong. Built once, tested, versioned, copied in at a pinned version, never rewritten per project. |
-| Claude Code (per project) | The check runner, git and Claude Code hooks wired to it, CI, catalog-to-surface projections with parity tests, the table-ownership check, the reviewer agents, and plants for every check it adds | Depends on this project's spec, surfaces and stack. |
+| Scaffolder (deterministic) | `project-spec.toml`; the directory skeleton; the starters (`ruff.toml`, rendered contracts, web configs); the plants for every starter check; these documents; the first decision record; the bootstrap prompt; the CI workflow; `.github/provision.toml`, the list of what GitHub must hold (labels, the rule on the default branch, environments) | Same on every project; no judgment needed once the spec is confirmed. |
+| Shared toolkit (versioned, pinned in `tools/toolkit/`) | `render_import_contracts.py`, `prove_checks.py`, `harness_audit.py`, `harness_issues.py`, `github_provision.py`, `issue_mirror.py`; later the debt ratchet, the one-home check, the ways-in reader, the agent-rules renderer and the new-module guard | Project-independent and easy to get subtly wrong. Built once, tested, versioned, copied in at a pinned version, never rewritten per project. |
+| Claude Code (per project) | The check runner, git and Claude Code hooks wired to it, a CI step for each check it builds, catalog-to-surface projections with parity tests, the table-ownership check, the reviewer agents, and plants for every check it adds | Depends on this project's spec, surfaces and stack. |
 
 Do not write the generic check machinery from scratch in each project. In the project these conventions came
 from, the bespoke check grew past 1,800 lines, and an adversarial review still found real gaps; afterwards,
@@ -82,7 +82,7 @@ smallest form that passes its plants, and reported back to the scaffolder so it 
 | Reviewer agents | One question each, flag and route, never block alone: **adversarial** (does the code do what the commit claims), **authority** (grants, spend, secrets), **sprawl** (does this give an idea a second home). The pre-push review check requires their reports for the paths they cover. |
 | Decision records | One per new noun, adapter or surface, or rule change, naming the rejected alternative (format in `docs/tech/conventions.md`). |
 | Harness audit | `tools/toolkit/harness_audit.py` measures context weight, phantom paths, duplicated text, names with no code, state kept in prose, check cost and repetition, and agent and skill use. The `harness-auditor` agent judges what it cannot measure, weekly, and a finding raised a third time must come with a check. |
-| CI | The same commands; required by branch protection; the plants and the harness audit weekly. |
+| CI | The same commands as the steps of one job, `check`, which the rule on the default branch requires before a pull request merges; the plants and the harness audit weekly. `tools/toolkit/github_provision.py` puts that rule on GitHub from `.github/provision.toml`, and its `--check` reports any drift. |
 
 ## Acceptance for the first session
 
@@ -97,6 +97,8 @@ The enforcement work is finished when all of these hold and the session's last m
 - An attempt to `git commit --no-verify` from the session is refused, and the refusal is shown.
 - Every ledger exists and is empty.
 - Every row of `CONSTRAINTS.md` marked "to build" names a command that now exists, and the row says so.
+- With a remote: `tools/toolkit/github_provision.py --check` exits 0, and a pull request whose `check` job
+  fails is refused a merge, shown.
 - The threat model above has no "Fill in" left: each is answered from the briefs or by {{owner}}.
 
 ## Maintenance cadence

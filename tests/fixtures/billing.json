@@ -9,6 +9,8 @@
     "database": "postgres"
   },
   "repo": {"org": "DMG-Venture-Studio", "name": "billing", "visibility": "private", "remote": "to-create"},
+  "people": [{"name": "Ada", "github": "ada-l"}, {"name": "Grace", "github": "@grace-h"}],
+  "delivery": {"sources": ["sentry", "railway"]},
   "surfaces": ["cli", "http", "mcp", "jobs", "web"],
   "externals": {"surface_frameworks": {"cli": "typer", "http": "fastapi", "mcp": "fastmcp"}, "lazy": ["anthropic"]},
   "nouns": [

@@ -34,6 +34,7 @@ def lines(p: Project) -> list[tuple[str, str]]:
         ("uv run deptry src", "dependencies"),
         ("uv run pytest", "tests"),
         ("uv run python tools/toolkit/harness_audit.py --gate", "context budgets"),
+        ("uv run python tools/toolkit/prove_checks.py plants-contracts.toml", "contract plants, rendered"),
         ("uv run python tools/toolkit/prove_checks.py plants.toml", "plants"),
     ]
     if p.web:

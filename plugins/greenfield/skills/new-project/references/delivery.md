@@ -15,8 +15,9 @@ call it with:
 - a one-sentence `description`.
 
 On success, set `repo.remote` to `created` in the intake. If no such tool exists, or the call fails,
-set `to-create`; the first session then runs `gh repo create ... --source . --remote origin --push` on
-the user's machine, where `gh` is signed in. Never ask the user for a token.
+set `to-create`; the first session then runs `gh repo create <owner>/<name> --private` (or `--public`) and
+`git push -u origin main` on the user's machine, where `gh` is signed in. The engine has already added
+`origin`, so `gh repo create --source . --remote origin --push` would stop before pushing. Never ask the user for a token.
 
 ## Path A: this session's shell can see the destination
 
