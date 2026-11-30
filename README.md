@@ -107,7 +107,7 @@ full rules are in `plugins/greenfield/engine/templates/docs/conventions.md`.
 | [mcp-legibility](https://github.com/DMG-Venture-Studio/mcp-legibility) | an MCP way in | The plugin, plus a skill for building an MCP surface a cold agent can use. |
 | [agent-house](https://github.com/addyosmani/agent-house) | an agent or a model adapter | A skill for tracing model calls, scoring runs and holding a baseline. |
 | GitHub settings and CI | always | A generated CI job named `check`; a manifest of labels, the rule on the default branch and environments; a script that applies it with `gh` and reports drift. |
-| issue mirror | with serial-build 0.7.0 or later | The roadmap's stages and gates as GitHub issues, one way, off until a repository variable turns it on. |
+| issue mirror | with serial-build 0.9.0 or later | The roadmap's stages, gates and open questions as GitHub issues, one way, off until a repository variable turns it on; optionally the same items in a Plane project. `/greenfield:pm-mirror` installs it into a repository that already exists. |
 | deploy map (the [envmap](plugins/envmap/) plugin, vendored) | with environments | `secrets.yaml` from the intake's `deploy` block, its offline check in `check` and at the local stage, its platform check nightly, and the `envmap` skill. |
 | harness audit | always | Context budgets, missing paths, duplicated text, repeated checks, as a commit gate and a weekly report with an auditor agent. |
 
@@ -118,7 +118,7 @@ and how.
 
 | Suite | Shows |
 |---|---|
-| `python3 tests/run.py` | Covers the toolkit's own tests (33: the harness audit's 10 plants, the plant runner, the audit's issue sync, the script that applies the GitHub manifest and the issue mirror, the last three against a stand-in for `gh` that keeps state), envmap's (13: its CLI and MCP server against one fake of Railway, Fly and Cloudflare, no value in any output, and greenfield's copies equal to the plugin's) and 12 refused intakes, each refused for the right reason with nothing written. Then four fixture projects: a 3-noun Postgres app with a web front end and every add-on; an edge case; an MCP and agent-tools app; and a 1-noun CLI. Each passes ruff, format, pyrefly, the contracts and their drift check, deptry, pytest, the harness gate, the deploy map's offline check and `python -m <package>`. Each has no high or medium audit finding, and every plant is caught: 25 to 32 Python plants (4 or 5 of them the deploy map's), plus 15 web plants with a front end. |
+| `python3 tests/run.py` | Covers the toolkit's own tests (51: the harness audit's 10 plants, the plant runner, the audit's issue sync, the script that applies the GitHub manifest, the issue mirror and its Plane twin, and adopting an existing repository, the GitHub ones against a stand-in for `gh` that keeps state), envmap's (13: its CLI and MCP server against one fake of Railway, Fly and Cloudflare, no value in any output, and greenfield's copies equal to the plugin's) and 12 refused intakes, each refused for the right reason with nothing written. Then four fixture projects: a 3-noun Postgres app with a web front end and every add-on; an edge case; an MCP and agent-tools app; and a 1-noun CLI. Each passes ruff, format, pyrefly, the contracts and their drift check, deptry, pytest, the harness gate, the deploy map's offline check and `python -m <package>`. Each has no high or medium audit finding, and every plant is caught: 25 to 32 Python plants (4 or 5 of them the deploy map's), plus 15 web plants with a front end. |
 | `python3 tests/integrations.py --harness <clone> --factory <clone>` | serial-build's own scripts treat the scaffold as already scoped and render into it without overwriting anything. Its canon check passes 10 of 10, and the harness gate still passes afterwards. factory's installer skips exactly the two files the bootstrap prompt merges. Tested against serial-build-harness 0.6.0 (47e34dc) and factory 8af1165. |
 | A private repository on GitHub, 30 November 2026 | The generated CI passes on GitHub's runner. The manifest applies and a second apply changes nothing. A direct push to `main` and a pull request with a failing `check` are both refused; a passing one merges with no approving review. The issue mirror's second run writes nothing, and its writes start no workflow. The details are in `plugins/greenfield/skills/new-project/references/integrations.md`. |
 
@@ -143,6 +143,7 @@ cd plugins/greenfield && zip -qr ../../greenfield.plugin . -x "*__pycache__*"   
 .claude-plugin/marketplace.json     this marketplace: greenfield, envmap, and better-cli with a working entry
 plugins/greenfield/
   skills/new-project/               the skill and its references (intake schema, delivery, integrations)
+  skills/pm-mirror/                 the mirror for a repository that already exists, and Plane
   engine/                           scaffold.py and the generators, templates, starters, toolkit, vendor
 plugins/envmap/                     the deploy map: CLI (envmap.py), MCP server, skill; vendored into greenfield
 tests/                              fixtures, refused intakes, the toolkit's own tests, envmap's, integrations

@@ -183,9 +183,38 @@ accepted on staging after its pull request merges. `gh` has no flag for it and G
 updating a repository has no field for it (the schema was queried on 30 November 2026). The script prints it
 as a step for a person and never reports it as done.
 
+**The same pieces for a repository that already exists.** `engine/adopt.py`, driven by the `pm-mirror` skill,
+installs the mirror, its workflow, the two issue forms and the manifest into any repository, and changes
+nothing that already matches. A manifest already there keeps what it holds. It adds no branch rule unless
+asked, and nothing of the scaffold's architecture checks.
+
+**What the mirror also does since 0.4.0.**
+- Several projects in one repository: every folder holding `.claude/serial-build.json` is mirrored under its
+  own `project:<folder>` label, and a run closes only its own project's issues.
+- An older mirror's issues are taken over in place, found by its marker
+  (`<!-- pm: project/gate|open/slug -->`): no duplicate, and nothing closed for its marker alone.
+- An open issue labelled `needs-triage` or `intake` that an item's text mentions as `#N` becomes that item's
+  issue; its original text is kept as one comment and its other labels stay.
+- A question that leaves the list is closed as completed; anything else that leaves is closed as not planned.
+- With the variable `PM_PROJECT` and the secret `PM_PROJECT_TOKEN`, each issue's Status on that GitHub Project
+  follows its item. Without the token the Project is never called.
+- Two issue forms (a bug, a request) file a person's report under `needs-triage`; three `severity:` labels
+  rank inbound reports.
+
+**Plane, optional.** `tools/toolkit/plane_mirror.py` mirrors the same items into one Plane project through
+Plane's API, in the same workflow: a work item per item, found again by its external id, with state, labels,
+parent and blockers. It needs the secret `PLANE_API_KEY` and the variables `PLANE_WORKSPACE` and
+`PLANE_PROJECT`; with any unset it makes no call. GitHub and Plane are never synced with each other.
+
+**Releases.** `.github/workflows/release.yml` publishes a GitHub release when a version tag (`v*`) is pushed,
+and never creates a tag itself. With serial-build 0.10.0 or later each project's `release-check.sh` is asked
+first whether the tagged commit is releasable (every shipped gate accepted, none in flight) and supplies the
+notes; anything but a yes stops the job before a release exists. A project without the script is not asked.
+
 **Not built yet.** Issue types and typed issue fields (unproven on the Team plan, so a gate's acceptance
 sentence stays in the body); re-ordering sub-issues after they are created (they are created in roadmap order);
-severity labels for inbound reports; issue forms; a release workflow.
+a rule on who may create a version tag; taking the package's version from the tag (it is still the literal
+`0.0.0`); deploying on a release, which belongs to each project's platform.
 
 Proven on 30 November 2026, against a stand-in for `gh` that keeps a repository's state and answers in the
 shapes the real `gh` 2.96 prints:

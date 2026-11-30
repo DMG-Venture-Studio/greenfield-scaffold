@@ -50,7 +50,8 @@ with `/greenfield:new-project`, optionally followed by a pitch.
 
 | deploy map | with environments | `secrets.yaml` from the intake's `deploy` block: each environment's ref, its Railway, Fly or Cloudflare targets and their keys, by name. `envmap.py` (the envmap plugin's CLI) checks it offline in `check` and at the local stage, and against the platforms in `envmap.yml`; the `envmap` skill says how to keep it true. |
 | GitHub settings and CI | always | A CI job named `check` generated from the checks; `github_provision.py`, which applies the manifest with `gh` and reports drift. No required review while one person works in the repository. |
-| issue mirror | with serial-build 0.7.0 or later | `issue_mirror.py`: the roadmap's stages and gates as GitHub issues, one way, off until a repository variable turns it on. |
+| issue mirror | with serial-build 0.9.0 or later | `issue_mirror.py`: the roadmap's stages, gates and open questions as GitHub issues, one way, off until a repository variable turns it on. `plane_mirror.py` puts the same items in a Plane project when its key and project are configured. |
+| the same for an existing repository | `/greenfield:pm-mirror` | `engine/adopt.py` installs the mirror, its workflow, two issue forms and the manifest into a repository that already exists, and takes over an older mirror's issues in place. |
 
 `skills/new-project/references/integrations.md` records what was proven about each, and how.
 
