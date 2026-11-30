@@ -13,3 +13,4 @@ ignore = ["COM812", "ISC001", "CPY", "D1", "D203", "D213", "TC", "EM", "TRY003",
 [lint.per-file-ignores]
 "plugins/greenfield/engine/bootstrap.py" = ["E501"]
 "plugins/greenfield/engine/delivery.py" = ["E501"]  # workflow and manifest text, kept as it is written out
+"plugins/greenfield/engine/pm.py" = ["E501"]  # the same: workflow, manifest and form text

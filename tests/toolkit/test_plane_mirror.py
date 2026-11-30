@@ -1,0 +1,228 @@
+"""plane_mirror.py against a stand-in for Plane's API: unconfigured it makes no call, a second run writes nothing,
+each kind of drift is put right, and a person's own labels are left alone.
+Run: python -m pytest -q test_plane_mirror.py   (or: python test_plane_mirror.py)
+
+The stand-in answers the version 1 routes the script uses, in the shapes Plane's API reference gives. It has
+not been checked against Plane itself: that needs a key, and is the live proof's job.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+SCRIPT = Path(__file__).resolve().parents[2] / "plugins" / "greenfield" / "engine" / "toolkit" / "plane_mirror.py"
+GROUPS = ("backlog", "unstarted", "started", "completed", "cancelled")
+
+
+class FakePlane:
+    """One Plane project held in memory, with a count of every call and a list of every write."""
+
+    def __init__(self) -> None:
+        self.states = [{"id": f"state-{g}", "group": g, "name": g.title(), "sequence": n} for n, g in enumerate(GROUPS)]
+        self.labels: list[dict] = []
+        self.items: dict[str, dict] = {}
+        self.blocked_by: dict[str, list[str]] = {}
+        self.calls = 0
+        self.writes: list[str] = []
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_port}"
+
+    def by_name(self) -> dict[str, dict]:
+        return {row["name"]: row for row in self.items.values()}
+
+    def names(self, row: dict) -> list[str]:
+        return sorted(label["name"] for label in self.labels if label["id"] in row["labels"])
+
+    def answer(self, method: str, path: str, query: dict, body: dict) -> dict | list:
+        tail = path.split("/projects/proj-1/", 1)[1].strip("/").split("/")
+        if tail == ["states"]:
+            return {"results": self.states}
+        if tail == ["labels"] and method == "GET":
+            return {"results": self.labels}
+        if tail == ["labels"]:
+            self.labels.append({"id": f"label-{len(self.labels) + 1}", **body})
+            return self.labels[-1]
+        if tail == ["work-items"] and method == "GET":
+            source = query.get("external_source", [""])[0]
+            return {"results": [r for r in self.items.values() if r["external_source"] == source], "next_cursor": ""}
+        if tail == ["work-items"]:
+            ident = f"item-{len(self.items) + 1}"
+            self.items[ident] = {"id": ident, "labels": [], "parent": None, "description_html": "", **body}
+            return self.items[ident]
+        ident = tail[1]
+        if tail[2:] == ["relations"] and method == "GET":
+            return {"blocked_by": self.blocked_by.get(ident, [])}
+        if tail[2:] == ["relations"]:
+            self.blocked_by[ident] = sorted(set(self.blocked_by.get(ident, [])) | set(body["issues"]))
+            return {}
+        if tail[2:] == ["relations", "remove"]:
+            self.blocked_by[ident].remove(body["related_issue"])
+            return {}
+        self.items[ident].update(body)
+        return self.items[ident]
+
+    def handler(self) -> type[BaseHTTPRequestHandler]:
+        plane = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def reply(self) -> None:
+                url = urlsplit(self.path)
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length)) if length else {}
+                plane.calls += 1
+                if self.command != "GET":
+                    plane.writes.append(f"{self.command} {url.path.split('/projects/proj-1/')[1]}")
+                ok = self.headers.get("X-API-Key") == "key-1" and "/workspaces/studio/" in url.path
+                out = plane.answer(self.command, url.path, parse_qs(url.query), body) if ok else {"error": "no"}
+                self.send_response(200 if ok else 403)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(out).encode())
+
+            do_GET = do_POST = do_PATCH = reply  # noqa: N815
+
+            def log_message(self, *_: object) -> None:
+                return
+
+        return Handler
+
+
+def item(key: str, state: str, *, parent: str | None = None, depends_on: tuple[str, ...] = (), body: str = "") -> dict:
+    kind, _, name = key.partition(":")
+    return {
+        "v": 1,
+        "key": key,
+        "kind": kind,
+        "title": name,
+        "state": state,
+        "parent": parent,
+        "depends_on": list(depends_on),
+        "fields": {},
+        "links": [{"label": "Design", "path": "docs/design.md"}] if kind == "stage" else [],
+        "body": body or f"What `{name}` is, in **two** words.",
+    }
+
+
+LEDGER = [
+    item("stage:launch", "active"),
+    item("gate:sign-in", "shipped", parent="stage:launch"),
+    item("gate:export", "active", parent="stage:launch"),
+    item("gate:share", "planned", parent="stage:launch", depends_on=("gate:export",)),
+    item("question:which-county", "open"),
+]
+CONFIGURED = {"PLANE_API_KEY": "key-1", "PLANE_WORKSPACE": "studio", "PLANE_PROJECT": "proj-1"}
+
+
+def run(plane: FakePlane, items: list[dict], *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
+    folder = Path(tempfile.mkdtemp(prefix="plane-"))
+    (folder / "items.jsonl").write_text("".join(json.dumps(i) + "\n" for i in items))
+    plane.calls, plane.writes = 0, []
+    settings = {"PLANE_BASE_URL": plane.url, "GITHUB_REPOSITORY": "example/repo"} | env
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("PLANE_")}
+    script = [sys.executable, str(SCRIPT), str(folder / "items.jsonl"), *extra]
+    return subprocess.run(script, env=clean | settings, capture_output=True, text=True, timeout=60, check=False)
+
+
+def mirrored() -> FakePlane:
+    plane = FakePlane()
+    result = run(plane, LEDGER, **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    return plane
+
+
+def test_unconfigured_it_makes_no_call_at_all() -> None:
+    plane = FakePlane()
+    for missing in CONFIGURED:
+        result = run(plane, LEDGER, **{k: v for k, v in CONFIGURED.items() if k != missing})
+        assert result.returncode == 0 and "no call was made" in result.stdout
+        assert plane.calls == 0
+
+
+def test_first_run_makes_one_work_item_per_item_with_state_labels_parent_and_blockers() -> None:
+    plane = mirrored()
+    rows = plane.by_name()
+    assert sorted(rows) == sorted(i["title"] for i in LEDGER)
+    assert rows["sign-in"]["state"] == "state-completed" and rows["export"]["state"] == "state-started"
+    assert rows["share"]["state"] == "state-backlog" and rows["which-county"]["state"] == "state-backlog"
+    assert {rows[n]["parent"] for n in ("sign-in", "export", "share")} == {rows["launch"]["id"]}
+    assert plane.names(rows["share"]) == ["blocked", "kind:gate", "stage:launch"]
+    assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
+    assert rows["export"]["external_id"] == "./gate:export" and rows["export"]["external_source"] == "ledger:example/repo"
+    assert "<code>export</code>" in rows["export"]["description_html"] and "<strong>two</strong>" in rows["export"]["description_html"]
+    assert 'href="https://github.com/example/repo/blob/HEAD/docs/design.md"' in rows["launch"]["description_html"]
+
+
+def test_a_second_run_over_the_same_items_writes_nothing() -> None:
+    plane = mirrored()
+    result = run(plane, LEDGER, **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    assert plane.writes == []
+    assert json.loads(result.stdout) == {"waiting for a later run": 0}
+
+
+def test_only_what_differs_is_written_and_a_persons_label_stays() -> None:
+    plane = mirrored()
+    theirs = {"id": "label-theirs", "name": "customer", "color": "#000000"}
+    plane.labels.append(theirs)
+    plane.by_name()["export"]["labels"].append("label-theirs")
+    moved = [dict(i, state="shipped") if i["key"] == "gate:export" else i for i in LEDGER]
+    run(plane, moved, **CONFIGURED)
+    row = plane.by_name()["export"]
+    assert plane.writes == [f"PATCH work-items/{row['id']}/"]
+    assert row["state"] == "state-completed" and "customer" in plane.names(row)
+
+
+def test_a_blocker_that_is_gone_is_removed() -> None:
+    plane = mirrored()
+    freed = [dict(i, depends_on=[]) if i["key"] == "gate:share" else i for i in LEDGER]
+    run(plane, freed, **CONFIGURED)
+    share = plane.by_name()["share"]
+    assert plane.blocked_by[share["id"]] == [] and "blocked" not in plane.names(share)
+    run(plane, freed, **CONFIGURED)
+    assert plane.writes == []
+
+
+def test_an_item_gone_is_cancelled_and_a_question_gone_is_completed() -> None:
+    plane = mirrored()
+    run(plane, [i for i in LEDGER if i["key"] not in {"gate:share", "question:which-county"}], **CONFIGURED)
+    rows = plane.by_name()
+    assert rows["share"]["state"] == "state-cancelled" and rows["which-county"]["state"] == "state-completed"
+    assert len(plane.writes) == 2
+
+
+def test_each_project_folder_keeps_to_its_own_work_items() -> None:
+    plane = mirrored()
+    run(plane, [item("gate:sign-in", "ready")], "--project", "apps/web", **CONFIGURED)
+    theirs = [r for r in plane.items.values() if r["external_id"] == "apps/web/gate:sign-in"]
+    assert len(theirs) == 1 and plane.names(theirs[0]) == ["kind:gate", "project:apps/web"]
+    assert plane.by_name()["launch"]["state"] == "state-started"  # the root project's items were not retired
+    run(plane, LEDGER, **CONFIGURED)
+    assert plane.writes == [] and theirs[0]["state"] == "state-unstarted"
+
+
+def test_a_dry_run_and_an_empty_list_write_nothing() -> None:
+    plane = FakePlane()
+    dry = run(plane, LEDGER, "--dry-run", **CONFIGURED)
+    assert dry.returncode == 0, dry.stderr
+    assert plane.writes == [] and dry.stderr.count("DRY POST work-items/") == len(LEDGER)
+    empty = run(plane, [], **CONFIGURED)
+    assert "no items" in empty.stdout and plane.calls == 0
+
+
+if __name__ == "__main__":
+    for name, test in sorted(globals().items()):
+        if name.startswith("test_") and callable(test):
+            test()
+            print(f"caught  {name}")

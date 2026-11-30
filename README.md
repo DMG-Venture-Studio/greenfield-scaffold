@@ -103,7 +103,7 @@ full rules are in `plugins/greenfield/engine/templates/docs/conventions.md`.
 | [mcp-legibility](https://github.com/DMG-Venture-Studio/mcp-legibility) | an MCP way in | The plugin, plus a skill for building an MCP surface a cold agent can use. |
 | [agent-house](https://github.com/addyosmani/agent-house) | an agent or a model adapter | A skill for tracing model calls, scoring runs and holding a baseline. |
 | GitHub settings and CI | always | A generated CI job named `check`; a manifest of labels, the rule on the default branch and environments; a script that applies it with `gh` and reports drift. |
-| issue mirror | with serial-build 0.7.0 or later | The roadmap's stages and gates as GitHub issues, one way, off until a repository variable turns it on. |
+| issue mirror | with serial-build 0.9.0 or later | The roadmap's stages, gates and open questions as GitHub issues, one way, off until a repository variable turns it on; optionally the same items in a Plane project. `/greenfield:pm-mirror` installs it into a repository that already exists. |
 | harness audit | always | Context budgets, missing paths, duplicated text, repeated checks, as a commit gate and a weekly report with an auditor agent. |
 
 `plugins/greenfield/skills/new-project/references/integrations.md` records what was proven about each,
@@ -138,6 +138,7 @@ cd plugins/greenfield && zip -qr ../../greenfield.plugin . -x "*__pycache__*"   
 .claude-plugin/marketplace.json     this marketplace: greenfield, and better-cli with a working entry
 plugins/greenfield/
   skills/new-project/               the skill and its references (intake schema, delivery, integrations)
+  skills/pm-mirror/                 the mirror for a repository that already exists, and Plane
   engine/                           scaffold.py and the generators, templates, starters, toolkit, vendor
 tests/                              fixtures, refused intakes, the toolkit's own tests, integrations
 ```
