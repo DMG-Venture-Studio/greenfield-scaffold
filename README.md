@@ -38,6 +38,7 @@ In Claude Code:
 ```
 /plugin marketplace add DMG-Venture-Studio/greenfield-scaffold
 /plugin install greenfield@greenfield
+/plugin install envmap@greenfield          # optional: the deploy map, for any repository
 ```
 
 In the Claude desktop app, install the `.plugin` file built from `plugins/greenfield/`. The command is
@@ -74,7 +75,9 @@ contracts.toml             import contracts rendered from the spec (never edited
 src/<package>/             kernel, catalog, flows, adapters, surfaces, boot, one package per noun
 tests/                     pytest, tests/<noun>/test_<role>.py
 tools/toolkit/             the pinned toolkit: contracts renderer, plant runner, harness audit, the script
-                           that applies the GitHub manifest, the issue mirror
+                           that applies the GitHub manifest, the issue mirror, envmap
+secrets.yaml               the deploy map: each environment's git ref, its Railway, Fly or Cloudflare targets,
+                           and the keys each needs, by name; never a value
 plants.toml                one planted violation per starter check (web/plants.toml with a front end)
 ruff.toml                  select = ["ALL"], a short reasoned ignore list, limits, banned APIs
 harness.toml               context budgets for the harness audit
@@ -82,7 +85,8 @@ CONSTRAINTS.md             every check, its command, when it runs, and whether i
 docs/tech/                 the conventions, how they are enforced, and the threat model the checks defend against
 docs/decisions/            dated decision records; sources/ keeps the briefs and the bootstrap prompt
 .claude/                   path-scoped architecture rule, settings, kit skills, the harness auditor
-.github/workflows/         CI as one job named `check`, the weekly harness audit, the issue mirror
+.github/workflows/         CI as one job named `check`, the weekly harness audit, the issue mirror, and
+                           envmap.yml, which reads each target's keys and deploy branch from its platform
 .github/provision.toml     what the repository must hold on GitHub: labels, the branch rule, environments
 web/                       with a front end: TypeScript, dependency-cruiser, ls-lint, Biome
 ```
@@ -104,6 +108,7 @@ full rules are in `plugins/greenfield/engine/templates/docs/conventions.md`.
 | [agent-house](https://github.com/addyosmani/agent-house) | an agent or a model adapter | A skill for tracing model calls, scoring runs and holding a baseline. |
 | GitHub settings and CI | always | A generated CI job named `check`; a manifest of labels, the rule on the default branch and environments; a script that applies it with `gh` and reports drift. |
 | issue mirror | with serial-build 0.7.0 or later | The roadmap's stages and gates as GitHub issues, one way, off until a repository variable turns it on. |
+| deploy map (the [envmap](plugins/envmap/) plugin, vendored) | with environments | `secrets.yaml` from the intake's `deploy` block, its offline check in `check` and at the local stage, its platform check nightly, and the `envmap` skill. |
 | harness audit | always | Context budgets, missing paths, duplicated text, repeated checks, as a commit gate and a weekly report with an auditor agent. |
 
 `plugins/greenfield/skills/new-project/references/integrations.md` records what was proven about each,
@@ -113,7 +118,7 @@ and how.
 
 | Suite | Shows |
 |---|---|
-| `python3 tests/run.py` | Covers the toolkit's own tests (33: the harness audit's 10 plants, the plant runner, the audit's issue sync, the script that applies the GitHub manifest and the issue mirror, the last three against a stand-in for `gh` that keeps state) and 11 refused intakes, each refused for the right reason with nothing written. Then four fixture projects: a 3-noun Postgres app with a web front end and every add-on; an edge case; an MCP and agent-tools app; and a 1-noun CLI. Each passes ruff, format, pyrefly, the contracts and their drift check, deptry, pytest, the harness gate and `python -m <package>`. Each has no high or medium audit finding, and every plant is caught: 21 to 27 Python plants, plus 15 web plants with a front end. |
+| `python3 tests/run.py` | Covers the toolkit's own tests (33: the harness audit's 10 plants, the plant runner, the audit's issue sync, the script that applies the GitHub manifest and the issue mirror, the last three against a stand-in for `gh` that keeps state), envmap's (13: its CLI and MCP server against one fake of Railway, Fly and Cloudflare, no value in any output, and greenfield's copies equal to the plugin's) and 12 refused intakes, each refused for the right reason with nothing written. Then four fixture projects: a 3-noun Postgres app with a web front end and every add-on; an edge case; an MCP and agent-tools app; and a 1-noun CLI. Each passes ruff, format, pyrefly, the contracts and their drift check, deptry, pytest, the harness gate, the deploy map's offline check and `python -m <package>`. Each has no high or medium audit finding, and every plant is caught: 25 to 32 Python plants (4 or 5 of them the deploy map's), plus 15 web plants with a front end. |
 | `python3 tests/integrations.py --harness <clone> --factory <clone>` | serial-build's own scripts treat the scaffold as already scoped and render into it without overwriting anything. Its canon check passes 10 of 10, and the harness gate still passes afterwards. factory's installer skips exactly the two files the bootstrap prompt merges. Tested against serial-build-harness 0.6.0 (47e34dc) and factory 8af1165. |
 | A private repository on GitHub, 30 November 2026 | The generated CI passes on GitHub's runner. The manifest applies and a second apply changes nothing. A direct push to `main` and a pull request with a failing `check` are both refused; a passing one merges with no approving review. The issue mirror's second run writes nothing, and its writes start no workflow. The details are in `plugins/greenfield/skills/new-project/references/integrations.md`. |
 
@@ -130,16 +135,17 @@ and how.
 ```
 python3 tests/run.py [fixture ...] [--no-web] [--keep DIR]
 python3 tests/integrations.py --harness <serial-build-harness clone> --factory <factory clone>
-claude plugin validate plugins/greenfield && claude plugin validate .
+claude plugin validate plugins/greenfield && claude plugin validate plugins/envmap && claude plugin validate .
 cd plugins/greenfield && zip -qr ../../greenfield.plugin . -x "*__pycache__*"    # the desktop .plugin
 ```
 
 ```
-.claude-plugin/marketplace.json     this marketplace: greenfield, and better-cli with a working entry
+.claude-plugin/marketplace.json     this marketplace: greenfield, envmap, and better-cli with a working entry
 plugins/greenfield/
   skills/new-project/               the skill and its references (intake schema, delivery, integrations)
   engine/                           scaffold.py and the generators, templates, starters, toolkit, vendor
-tests/                              fixtures, refused intakes, the toolkit's own tests, integrations
+plugins/envmap/                     the deploy map: CLI (envmap.py), MCP server, skill; vendored into greenfield
+tests/                              fixtures, refused intakes, the toolkit's own tests, envmap's, integrations
 ```
 
 ## License

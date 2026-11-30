@@ -11,6 +11,23 @@
   "repo": {"org": "DMG-Venture-Studio", "name": "billing", "visibility": "private", "remote": "to-create"},
   "people": [{"name": "Ada", "github": "ada-l"}, {"name": "Grace", "github": "@grace-h"}],
   "delivery": {"sources": ["sentry", "railway"]},
+  "deploy": {
+    "environments": {
+      "staging": {"targets": {
+        "web": {"platform": "railway", "project": "6a1f0c2e-5b7d-4e8a-9c3f-2d1e0b9a8c7d", "environment": "staging", "service": "web"},
+        "worker": {"platform": "railway", "project": "6a1f0c2e-5b7d-4e8a-9c3f-2d1e0b9a8c7d", "environment": "staging", "service": "worker"}}},
+      "production": {"targets": {
+        "web": {"platform": "fly", "app": "billing-web"},
+        "worker": {"platform": "fly", "app": "billing-worker"},
+        "edge": {"platform": "cloudflare", "account_id": "0123456789abcdef0123456789abcdef", "script": "billing-edge"}}}
+    },
+    "keys": {
+      "ANTHROPIC_API_KEY": {"targets": ["worker"], "note": "The drafting adapter's calls to Claude."},
+      "SESSION_SECRET": {"targets": ["web", "worker"]},
+      "DATABASE_URL": {"targets": ["web", "worker"]},
+      "PUBLIC_SITE_NAME": {"targets": ["web", "edge"], "distinct": false}
+    }
+  },
   "surfaces": ["cli", "http", "mcp", "jobs", "web"],
   "externals": {"surface_frameworks": {"cli": "typer", "http": "fastapi", "mcp": "fastmcp"}, "lazy": ["anthropic"]},
   "nouns": [

@@ -2,8 +2,12 @@
 # only where they help; generated projects get the strict starter in plugins/greenfield/engine/starters/.
 target-version = "py312"
 line-length = 120
-# The toolkit ships into projects and is checked there, under their starter config, by tests/run.py.
-extend-exclude = ["plugins/greenfield/engine/vendor", "plugins/greenfield/engine/toolkit", "tests/toolkit"]
+# The toolkit ships into projects and is checked there, under their starter config, by tests/run.py; envmap.py is
+# one of its pieces, kept equal to the plugin's copy.
+extend-exclude = [
+  "plugins/greenfield/engine/vendor", "plugins/greenfield/engine/toolkit", "tests/toolkit", "tests/envmap",
+  "plugins/envmap/envmap.py",
+]
 
 [lint]
 select = ["ALL"]

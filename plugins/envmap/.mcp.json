@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "envmap": {
+      "command": "uv",
+      "args": ["run", "--quiet", "${CLAUDE_PLUGIN_ROOT}/envmap_mcp.py", "--root", "${CLAUDE_PROJECT_DIR}"]
+    }
+  }
+}

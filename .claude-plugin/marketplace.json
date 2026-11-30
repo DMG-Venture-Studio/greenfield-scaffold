@@ -1,13 +1,19 @@
 {
   "name": "greenfield",
   "owner": { "name": "DMG Venture Studio" },
-  "metadata": { "description": "The greenfield scaffolder, and a corrected entry for better-cli.", "version": "0.3.0" },
+  "metadata": { "description": "The greenfield scaffolder, envmap (the deploy map and its checks), and a corrected entry for better-cli.", "version": "0.4.0" },
   "plugins": [
     {
       "name": "greenfield",
       "source": "./plugins/greenfield",
       "description": "Scaffold a greenfield project from a confirmed spec, with its checks proven by planted violations and the first Claude Code session's prompt.",
-      "version": "0.3.0"
+      "version": "0.4.0"
+    },
+    {
+      "name": "envmap",
+      "source": "./plugins/envmap",
+      "description": "secrets.yaml: each environment, the git ref that deploys it, and the keys each Railway, Fly or Cloudflare target needs, checked offline in a pre-commit hook and against the platforms in CI. A uv CLI, a skill and a read-only MCP server.",
+      "version": "0.1.0"
     },
     {
       "name": "better-cli",

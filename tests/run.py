@@ -26,6 +26,9 @@ KIT_TESTS = (
     "test_github_provision.py",
     "test_issue_mirror.py",
 )
+# envmap, the second plugin: its CLI and MCP server against a fake of each platform, and the copies greenfield ships.
+# PyYAML is the CLI's one dependency; the render test imports it in this process.
+ENVMAP_TESTS = ("test_vendored.py", "test_envmap.py", "test_envmap_mcp.py")
 
 
 def sh(cmd: list[str] | str, cwd: Path, *, ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -58,6 +61,7 @@ def run_fixture(fixture: Path, base: Path, *, web: bool) -> dict[str, object]:
         "uv run deptry src",
         "uv run pytest -q",
         f"uv run python -m {pkg}",
+        *(["uv run --quiet tools/toolkit/envmap.py check --offline"] if (project / "secrets.yaml").exists() else []),
     ):
         sh(cmd, project)
     for sub in ("zz_a", "zz_b"):  # tests/<noun>/test_<role>.py repeats names across nouns; pytest must cope
@@ -95,6 +99,9 @@ def main(argv: list[str]) -> int:
     for kit_test in KIT_TESTS:  # the kits' own plants
         out = sh([sys.executable, str(ROOT / "tests" / "toolkit" / kit_test)], ROOT).stdout
         print(f"== toolkit {kit_test}: {out.count('caught')} caught")
+    for test in ENVMAP_TESTS:
+        out = sh(["uv", "run", "--quiet", "--with", "pyyaml==6.0.3", "python", f"tests/envmap/{test}"], ROOT).stdout
+        print(f"== envmap {test}: {out.count('caught')} caught")
     for bad in sorted(REFUSED.glob("*.json")):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "never"
