@@ -44,6 +44,8 @@ at once (exit 3).
     "database": "postgres"
   },
   "repo": {"org": "DMG-Venture-Studio", "name": "billing", "visibility": "private", "remote": "to-create"},
+  "people": [{"name": "Ada", "github": "ada-l"}],
+  "delivery": {"sources": ["sentry", "railway"]},
   "surfaces": ["cli", "http", "mcp", "jobs", "agent_tools", "web"],
   "externals": {"surface_frameworks": {"cli": "typer", "http": "fastapi", "mcp": "fastmcp"}, "lazy": ["anthropic"]},
   "nouns": [
@@ -58,14 +60,7 @@ at once (exit 3).
   "decisions": {"rejected": ["- An alternative offered and not chosen: why."], "reopens": "What would make this wrong."},
   "addons": {"serial_build": true, "agent_skills": true, "factory": false},
   "owner": {"name": "Ada", "writing": "- Terse and technical.\n- Consequence first."},
-  "harness": {},
-  "secrets": {
-    "manager": {"environments": ["dev", "staging", "prod"]},
-    "credentials": [
-      {"name": "ANTHROPIC_API_KEY", "vendor": "anthropic", "adapter": "drafting", "path": "/worker",
-       "envs": ["staging", "prod"], "purpose": "The drafting adapter's calls to Claude."}
-    ]
-  }
+  "harness": {}
 }
 ```
 
@@ -76,6 +71,9 @@ at once (exit 3).
 | `project.package` | `snake_case` Python import name; never `utils`, `core`, `lib` or another forbidden name. |
 | `project.database` | `postgres` (driver psycopg), `sqlite` (driver sqlite3) or `none` (no noun may own tables). |
 | `repo.remote` | `created` (the skill made it), `to-create` (the first session runs `gh repo create`) or `none`. Omit `org` for no remote. |
+| `people` | Optional. Each person who works in the GitHub repository, owner first: `name` and `github` (the username, with or without `@`). The first is named in `.github/CODEOWNERS`. None listed: no CODEOWNERS file. |
+| `delivery.sources` | Optional. Slugs of the outside services that file reports (`sentry`, `railway`). Each becomes a `source:<slug>` label in `.github/provision.toml`, beside `needs-triage`. |
+| `delivery.environments` | Optional. Deployment environments to create on GitHub. Omitted: `staging` (what `main` holds) and `production` (a version tag on `main`). |
 | `surfaces` | At least one of `cli`, `http`, `mcp`, `jobs`, `agent_tools`; `web` needs `http`. |
 | `externals.surface_frameworks` | Defaults `cli: typer`, `http: fastapi`, `mcp: fastmcp`. Each library gets a one-home contract on its first import. |
 | `externals.lazy` | Heavy SDKs that may only be imported inside a function (ruff's `banned-module-level-imports`). |
@@ -88,9 +86,6 @@ at once (exit 3).
 | `adapters[].implements` | The PascalCase protocol name the kernel declares for it. |
 | `decisions.rejected` | Alternatives offered at intake and not chosen, each with why. These go into the first decision record. |
 | `owner.name` | Required with serial-build: the person who runs each demo. |
-| `secrets` | Optional; its presence switches the credentials kit on. Shaped exactly as `credentials.toml`, and refused by the same rules its `check` applies. |
-| `secrets.manager` | `kind` is `infisical` (the default). `environments` defaults to dev, staging and prod; `rotate_days` to 90 outside production and 0 (rotate on events only) in it. `host` and `project_id` may stay empty until the Infisical project exists. |
-| `secrets.credentials[]` | `name` is the UPPER_SNAKE variable the code reads. `vendor` is one of anthropic, replicate, workos, openai, stripe, github, railway or other; other needs `keys_page`, the https page where its keys are minted. `adapter`, when given, is a declared adapter, and an adapter wrapping a vendor SDK must have a row. `path` is the Infisical folder (default `/`); `envs` a subset of the manager's (default all). |
 
 ## The harness block (only with `serial_build: true`)
 

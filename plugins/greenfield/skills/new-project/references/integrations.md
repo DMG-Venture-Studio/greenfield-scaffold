@@ -1,6 +1,7 @@
 # Add-ons and kits: what each does, how they fit, what was proven
 
-Each was installed into a project the engine generated, and checked against it on 8 October 2026.
+Each was installed into a project the engine generated, and checked against it on 8 October 2026, unless its
+section gives a later date.
 Explain them to the user from here, in one line each, before asking.
 
 ## serial-build, the harness (optional, recommended when one person accepts the work)
@@ -16,7 +17,7 @@ and a saved answers file already exist, it fills the missing files from them wit
 engine writes both from this skill's interview and from the spec. The harness's own templates then
 render in the first session, at whatever version is installed.
 
-Proven against the harness at commit 60454e1:
+Proven against the harness at commit 60454e1, and again at 0.6.0 (47e34dc) on 30 November 2026:
 - its `detect-state.sh` reports the scaffold as `scoped`, and `check-config.sh` passes;
 - `render.sh` writes only new files, plus two merges:
   - `.claude/settings.json` gains the `worktree` block, and the plugin declarations and denies are kept;
@@ -112,7 +113,8 @@ Against those measurements:
 - `harness.toml` holds the budgets, which only go down;
 - the `harness-auditor` agent judges what cannot be measured;
 - `.github/workflows/harness-audit.yml` runs both weekly;
-- `harness_issues.py` mirrors findings into GitHub issues;
+- `harness_issues.py` mirrors findings into GitHub issues, reopening the old issue when a finding returns and
+  leaving closed one a person closed as not planned;
 - `tools/toolkit/weekly-harness-audit.md` is the weekly run as a prompt, for a scheduled task.
 
 **How it fits.** Its `--gate` mode is a starter check with two plants: an always-loaded rule over the
@@ -140,47 +142,86 @@ Proven:
 - The vendored better-cli description is 431 characters against a 400 budget. That is a low finding,
   left as upstream wrote it.
 
-## The credentials kit (when the intake declares secrets)
+## GitHub settings, CI and the issue mirror (always; the mirror only with serial-build)
 
-DMG's own kit. Infisical holds the values; the project holds only the declaration.
+**What it does.** Three pieces, so that a project more than one person or agent pushes to is held by GitHub
+itself and not only by one machine's hooks.
 
-**What it does.** `credentials.toml` lists every key: its variable name, vendor, the adapter that reads it,
-its Infisical folder and environments, and how long it may live. `tools/toolkit/credentials.py`, standard
-library only, then:
-- `check`, with no network: every adapter that wraps a vendor SDK has a row, the rows agree with the spec,
-  and nothing git would commit holds the shape of an Anthropic, OpenAI, Replicate, WorkOS, Stripe or GitHub
-  key. Railway tokens are UUIDs and cannot be told from an id, so they are not scanned for;
-- `provision`, `rotate`, `adopt`, `probe` and `audit` against Infisical's v4 secrets API. A person mints each
-  key in the vendor's dashboard; the script reads the clipboard, calls the vendor with the key, stores it with
-  its mint date and fingerprint, sets Infisical's rotation reminder, and clears the clipboard. A value never
-  reaches stdout, a log, argv or a file, so an agent can run the command without seeing one.
+- **CI from the engine.** `.github/workflows/ci.yml` runs every starter check as a step of one job named
+  `check`, and the plants weekly. The job's name never changes, so a rule can require it before the first
+  session has finished adding checks. A Postgres project's job starts a throwaway database and names it in
+  `TEST_DATABASE_URL`, the variable the store tests read.
+- **One manifest, one script.** `.github/provision.toml` lists what the repository holds on GitHub: the
+  labels (`needs-triage` for the shared queue, one `source:` label per sender of inbound reports, the audit's
+  and the mirror's own), the rule on the default branch (a pull request, a passing `check`, no approving
+  review, because an author cannot approve their own pull request), the environments (`staging`, which is
+  what `main` holds, and `production`, a version tag on `main`) and the variables that switch workflows on.
+  `tools/toolkit/github_provision.py` applies it with `gh` in the first session and changes only what
+  differs; `--check` reports differences and writes nothing. The engine itself never talks to GitHub.
+- **The issue mirror.** `tools/toolkit/issue_mirror.py` turns a list of work items into GitHub issues, one
+  way. With serial-build 0.7.0 or later the list comes from its `gate-items.sh`, which prints the roadmap,
+  the plan in flight and the record of what shipped as JSON Lines. A stage becomes a parent issue, its gates
+  sub-issues, a dependency a blocked-by link, a shipped gate a closed issue. Nothing is read back from an
+  issue into the repository.
 
-**Why minting stays manual.** On 20 October 2026 none of Anthropic, Replicate, WorkOS or Railway's project
-tokens could be minted by API: Anthropic's Admin API lists, renames and disables keys but does not create
-them, Replicate and WorkOS keys are dashboard-only, and Railway blocks `projectTokenCreate` for OAuth
-tokens. Doppler's and Infisical's rotation cover none of the four. So the kit automates everything around the
-mint and leaves the one click to a person.
+**How it fits.**
+- The scaffold owns what the repository has: labels, workflows, the rule, the upsert. serial-build owns what
+  the work means: which entries are items, and their states. The two share a format (the item list and the
+  hidden id in each issue's body), not code, so each works without the other.
+- Everything is off until asked for. The mirror runs only when the repository variable `LEDGER_ISSUES` is
+  `"true"` and the emitter is in the repository; an empty item list writes nothing, so a broken ledger can
+  never close every issue.
+- The mirror and the audit write with the token GitHub gives a workflow. GitHub starts no workflow from that
+  token's events, so neither can set itself or anything else running. Inbound triage, which must start
+  workflows, needs a token of its own and is not part of this.
+- The mirror sets an issue's title, body, open or closed, its `kind:` and `state:` labels, its parent and what
+  blocks it. It never touches an assignee, a milestone, a comment or another label. An item a person closes is
+  reopened with a comment; the ledger is the source.
 
-**How it fits.** The intake's `secrets` block is checked with the toolkit's own rules, so a scaffold never
-ships a manifest its check fails. The check is a starter row in `CONSTRAINTS.md` at the local stage, and with
-serial-build an end-of-turn hook. The audit is a "to build" row: a weekly CI job signed in to Infisical
-through GitHub's OIDC, so no Infisical token is stored.
+**One setting has no API.** "Auto-close issues with merged linked pull requests" must be off, because work is
+accepted on staging after its pull request merges. `gh` has no flag for it and GitHub's GraphQL input for
+updating a repository has no field for it (the schema was queried on 30 November 2026). The script prints it
+as a step for a person and never reports it as done.
 
-Proven:
-- `tests/toolkit/test_credentials.py`, 7 cases against a fake Infisical that rejects request fields the v4 API
-  does not document, fake vendors and a fake clipboard: each manifest mistake and a key in the tree refused;
-  a key that fails its probe or is misshapen stores nothing; folders created; present keys left alone; rotate
-  patches and refuses the key in use; audit fails on missing and overdue; nothing over plain http but
-  localhost; and no value in any command's output.
-- The billing fixture catches all four credential plants: a key in source, a row naming an undeclared adapter,
-  a row declared twice, and a vendor-SDK adapter with no row. The planted key is written into `plants.toml`
-  with an escaped hyphen, so the plants file is not itself a leak.
-- The toolkit file passes the starter's ruff (`select = ["ALL"]`), its formatter and pyrefly in every fixture,
-  without a suppression.
+**Not built yet.** Issue types and typed issue fields (unproven on the Team plan, so a gate's acceptance
+sentence stays in the body); re-ordering sub-issues after they are created (they are created in roadmap order);
+severity labels for inbound reports; issue forms; a release workflow.
 
-Not proven here, and said so in the skill: how Infisical's Railway sync treats variables Railway manages
-itself (the skill says to turn on Disable Secret Deletion and check staging first), and whether the Railway
-service redeploys on a synced change. Rotation reminders are emails, so they need Infisical's SMTP.
+Proven on 30 November 2026, against a stand-in for `gh` that keeps a repository's state and answers in the
+shapes the real `gh` 2.96 prints:
+- applying the manifest the engine generates makes the repository match; a second apply and a second mirror
+  run each write nothing; `--check` writes nothing; drift in a label, a variable and the rule is reported
+  and put right; a piece GitHub refuses is reported while the rest still applies;
+- the mirror opens one issue per item with its parent and blockers, closes a shipped item as completed and
+  a vanished one as not planned, reopens one a person closed, leaves other people's labels alone, and writes
+  nothing for an empty list or an unknown contract version;
+- serial-build's own `gate-items.sh` (0.7.0), run on a freshly scaffolded and scoped project, feeds the mirror:
+  12 writes on the first run, none on the second;
+- every fixture project still passes all its checks and catches every plant with the new files in.
+
+Proven on GitHub itself the same day, in a private repository of an organisation on the Team plan, scaffolded
+from the largest fixture with serial-build's documents rendered in:
+- the generated CI passed on its first run on GitHub's Linux runner, every step, with the Postgres container
+  and the front end's checks;
+- GitHub accepted the manifest as the script sends it (18 changes), `--check` then found no difference, and a
+  second apply changed nothing;
+- a direct push to `main` was refused ("Changes must be made through a pull request", "Required status check
+  check is expected"), even from the repository's administrator;
+- a pull request with a planted unused import ran `check` red in under a minute, with the other steps still
+  run, and `gh pr merge` was refused: "the base branch policy prohibits the merge";
+- a pull request whose `check` passed merged with no approving review, by its own author;
+- the mirror did nothing while its variable was unset (the job was skipped); once on, its first run opened
+  five issues with the workflow's own token, linked three gates under their stage, linked one blocker and
+  closed the shipped gate; a second run wrote nothing and no issue's update time moved;
+- the mirror's writes started no workflow: a probe workflow listening for issue events ran zero times for
+  them, and twice for one issue a person opened.
+
+The same run found two faults, both fixed: a shipped gate whose record names its stage was not linked under
+it, and the first-session prompt's `gh repo create --source . --remote origin --push` stops before pushing,
+because the engine has already added `origin`.
+
+Not proven: issue types and typed fields (not built), and what an organisation-level rule of the same name
+would do to the script's lookup.
 
 ## Kits (automatic, from the spec)
 

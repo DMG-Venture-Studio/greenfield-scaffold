@@ -1,8 +1,10 @@
-"""Render the import contracts from the project spec.
+"""Render the import contracts, and the plants that prove the one-home rules, from the project spec.
 
 The architecture the spec declares is the one lint-imports holds. Re-run after every spec change and
-commit both files together; `--check` is the drift check that refuses a contracts file the spec would not
-produce.
+commit the files together; `--check` is the drift check that refuses a contracts file or a plants file the
+spec would not produce, or the two disagreeing about which one-home rules exist. The plants file is beside
+the contracts file, as plants-contracts.toml, rendered by its own loop over the spec, so a renderer that
+drops or loosens a rule still emits that rule's plant, which then reports MISSED.
 """
 
 import ast
@@ -157,18 +159,93 @@ def render(spec: Table, source: Path) -> str:
     return head + "\n" + "\n".join([*parts, tooling, cycles])
 
 
+PLANTS_FILE = "plants-contracts.toml"
+
+
+def _homes(spec: Table) -> list[tuple[str, str]]:
+    """Each one-home rule's name and package, from the spec alone: the plants' own loop, not _externals."""
+    ext = _table(spec, "externals")
+    out: list[tuple[str, str]] = []
+    driver = ext.get("database_driver")
+    if driver:
+        out.append(("Only a store imports the database driver", str(driver)))
+    out.extend(
+        (f"Only the {a['name']} adapter imports {a['wraps']}", str(a["wraps"]))
+        for a in _rows(spec, "adapters")
+    )
+    frameworks = ext.get("surface_frameworks", {})
+    if isinstance(frameworks, dict):
+        out.extend(
+            (f"Only the {surface} surface imports {lib}", str(lib)) for surface, lib in frameworks.items()
+        )
+    return out
+
+
+def render_plants(spec: Table, source: Path, root: Path, contracts_name: str) -> str:
+    """The plants file: one plant per one-home rule whose package the code imports; lint-imports alone checks.
+
+    No prepare step, so a weakened render still runs these plants and each rule that vanished reports MISSED;
+    COLUMNS keeps lint-imports from wrapping a long rule name across two lines.
+    """
+    first = str(_rows(spec, "nouns")[0]["name"])
+    rel = source.resolve().relative_to(root.resolve())
+    present = imported_packages(source)
+    head = (
+        f"# Rendered beside {contracts_name} from the project spec: one plant per one-home import rule the\n"
+        "# code imports. Never hand-edited: the contracts' render writes it and --check refuses drift.\n\n"
+        '[[check]]\nname = "contracts"\n'
+        f'run = ["uv", "run", "lint-imports", "--config", "{contracts_name}", "--no-cache"]\n'
+        f'env = {{ PYTHONPATH = "{rel.parent}", COLUMNS = "1000" }}\n'
+    )
+    plants = [
+        f'\n[[plant]]\nlabel = "a noun\'s model imports {package}, which only its home may"\n'
+        f'file = "{rel / first / "model.py"}"\nappend = "import {package}\\n"\n'
+        f'expect = {{ check = "contracts", says = "{name} BROKEN" }}\n'
+        for name, package in _homes(spec)
+        if package in present
+    ]
+    return head + "".join(plants)
+
+
+def disagreements(contracts_path: Path, plants_path: Path, pkg: str) -> list[str]:
+    """The one-home rules the committed contracts and plants files disagree on; each needs one plant."""
+    contracts = tomllib.loads(contracts_path.read_text())
+    rules = contracts.get("tool", {}).get("importlinter", {}).get("contracts", [])
+    homes = {
+        str(c["name"])
+        for c in rules
+        if c.get("type") == "protected"
+        and all(not str(m).startswith(pkg) for m in c.get("protected_modules", []))
+    }
+    planted = tomllib.loads(plants_path.read_text()).get("plant", [])
+    plants = [str(p["expect"]["says"]).removesuffix(" BROKEN") for p in planted]
+    once = {name for name in plants if plants.count(name) == 1}
+    return sorted(homes ^ once)
+
+
 def main(argv: list[str]) -> int:
-    """Write the contracts file, or with --check fail when the committed one is not the render of the spec."""
+    """Write the contracts and plants files; with --check, fail when a committed one is not the render."""
     check = "--check" in argv
     spec_path, out_path, source = (Path(a) for a in argv if a != "--check")
-    text = render(tomllib.loads(spec_path.read_text()), source)
+    spec = tomllib.loads(spec_path.read_text())
+    plants_path = out_path.with_name(PLANTS_FILE)
+    text = render(spec, source)
+    plants = render_plants(spec, source, out_path.resolve().parent, out_path.name)
     if not check:
         out_path.write_text(text)
+        plants_path.write_text(plants)
         return 0
-    if out_path.exists() and out_path.read_text() == text:
-        return 0
-    sys.stderr.write(f"{out_path} is not the render of {spec_path}; re-run without --check\n")
-    return 1
+    problems = [
+        f"{path} is not the render of {spec_path}; re-run without --check"
+        for path, wanted in ((out_path, text), (plants_path, plants))
+        if not (path.exists() and path.read_text() == wanted)
+    ]
+    if out_path.exists() and plants_path.exists():
+        off = disagreements(out_path, plants_path, str(_table(spec, "project")["package"]))
+        if off:
+            problems.append(f"{plants_path.name} and {out_path.name} disagree: {', '.join(off)}")
+    sys.stderr.write("".join(f"{p}\n" for p in problems))
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

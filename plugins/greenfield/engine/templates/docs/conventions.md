@@ -138,7 +138,7 @@ read-only store over a view.
 ## Tests
 
 `tests/<noun>/test_<role>.py`. `rules` tests are pure and fast. `store` tests run against a throwaway
-database, and a skipped database test counts as a failure. `ops` tests cover schema, grant, resource and
+database{{test_database}}, and a skipped database test counts as a failure. `ops` tests cover schema, grant, resource and
 receipt. Flows are tested end to end with fake adapters, which handed-in resources make trivial. Surface
 tests are generated parity tests, not one test per operation per surface.
 
