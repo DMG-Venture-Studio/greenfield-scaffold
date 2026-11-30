@@ -25,6 +25,8 @@ KIT_TESTS = (
     "test_prove_checks.py",
     "test_github_provision.py",
     "test_issue_mirror.py",
+    "test_plane_mirror.py",
+    "test_adopt.py",
 )
 
 

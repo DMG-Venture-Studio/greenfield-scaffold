@@ -17,7 +17,8 @@ from pathlib import Path
 
 STATE = Path(os.environ["FAKEGH_STATE"])
 WRITES = Path(os.environ["FAKEGH_WRITES"])
-EMPTY = {"labels": {}, "issues": {}, "rulesets": {}, "environments": [], "variables": {}}
+EMPTY = {"labels": {}, "issues": {}, "rulesets": {}, "environments": [], "variables": {}, "board": {}}
+STATUS_OPTIONS = {"Todo": "opt-todo", "In Progress": "opt-doing", "Done": "opt-done"}
 
 
 def flag(args: list[str], name: str, default: str = "") -> str:
@@ -37,6 +38,8 @@ def issue_view(issue: dict) -> dict:
         "number": issue["number"],
         "title": issue["title"],
         "body": issue["body"],
+        "url": f"https://github.com/example/repo/issues/{issue['number']}",
+        "comments": [{"body": body} for body in issue["comments"]],
         "state": "CLOSED" if issue["closed"] else "OPEN",
         "stateReason": issue["reason"],
         "labels": [{"name": name} for name in issue["labels"]],
@@ -73,7 +76,11 @@ def issue(state: dict, args: list[str], stdin: str) -> str:
             "comments": [],
         }
         return f"https://github.com/example/repo/issues/{number}\n"
+    if args[1] not in issues:
+        sys.exit(f"fake gh: no issue {args[1]}")
     target = issues[args[1]]
+    if verb == "view":
+        return json.dumps(issue_view(target))
     if verb == "edit":
         target["title"] = flag(args, "--title", target["title"])
         if "--body-file" in args:
@@ -120,6 +127,29 @@ def api(state: dict, args: list[str], stdin: str) -> str:
     sys.exit(f"fake gh: no such endpoint {method} {path}")
 
 
+def project(state: dict, args: list[str]) -> str:
+    """A Project with one Status field; it answers only to the token the test names in FAKEGH_BOARD_TOKEN."""
+    if os.environ.get("GH_TOKEN") != os.environ.get("FAKEGH_BOARD_TOKEN", "board-token"):
+        sys.exit("fake gh: this token cannot reach the Project")
+    verb, board = args[0], state["board"]
+    if verb == "view":
+        return json.dumps({"id": "project-1"})
+    if verb == "field-list":
+        options = [{"name": name, "id": option} for name, option in STATUS_OPTIONS.items()]
+        return json.dumps({"fields": [{"name": "Status", "id": "field-status", "options": options}]})
+    if verb == "item-list":
+        rows = [{"id": row["id"], "status": row["status"], "content": {"url": url}} for url, row in board.items()]
+        return json.dumps({"items": rows})
+    if verb == "item-add":
+        url = flag(args, "--url")
+        board[url] = {"id": f"item-{len(board) + 1}", "status": ""}
+        return json.dumps({"id": board[url]["id"]})
+    names = {option: name for name, option in STATUS_OPTIONS.items()}
+    row = next(row for row in board.values() if row["id"] == flag(args, "--id"))
+    row["status"] = names[flag(args, "--single-select-option-id")]
+    return ""
+
+
 def variable(state: dict, args: list[str]) -> str:
     if args[0] == "list":
         return json.dumps([{"name": name, "value": value} for name, value in state["variables"].items()])
@@ -130,7 +160,7 @@ def variable(state: dict, args: list[str]) -> str:
 def is_write(args: list[str]) -> bool:
     if args[0] == "api":
         return flag(args, "-X", "GET") != "GET"
-    return args[1] not in {"list", "view"}
+    return args[1] not in {"list", "view", "field-list", "item-list"}
 
 
 def main() -> int:
@@ -151,6 +181,8 @@ def main() -> int:
         out = label(state, rest)
     elif group == "issue":
         out = issue(state, rest, stdin)
+    elif group == "project":
+        out = project(state, rest)
     elif group == "variable":
         out = variable(state, rest)
     elif group == "api":

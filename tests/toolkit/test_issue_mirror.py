@@ -53,7 +53,16 @@ class Repo:
         (self.dir / "gh").chmod(0o755)
         self.state, self.log = self.dir / "state.json", self.dir / "writes.log"
 
-    def run(self, items: list[dict], *extra: str) -> subprocess.CompletedProcess[str]:
+    def seed(self, *issues: dict) -> None:
+        """Put issues on GitHub as other hands left them, numbered from 1."""
+        blank = {"closed": False, "reason": "", "labels": [], "parent": None, "blocked_by": [], "comments": []}
+        rows = {str(n): blank | issue | {"number": n} for n, issue in enumerate(issues, 1)}
+        empty = {"labels": {}, "issues": rows, "rulesets": {}, "environments": [], "variables": {}, "board": {}}
+        for row in rows.values():
+            empty["labels"] |= {name: {"color": "ededed", "description": ""} for name in row["labels"]}
+        self.state.write_text(json.dumps(empty))
+
+    def run(self, items: list[dict], *extra: str, **env_extra: str) -> subprocess.CompletedProcess[str]:
         (self.dir / "items.jsonl").write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items))
         self.log.write_text("")
         env = dict(
@@ -62,6 +71,7 @@ class Repo:
             FAKEGH_STATE=str(self.state),
             FAKEGH_WRITES=str(self.log),
             GITHUB_REPOSITORY="example/repo",
+            **env_extra,
         )
         return subprocess.run(
             [sys.executable, str(SCRIPT), str(self.dir / "items.jsonl"), *extra],
@@ -78,6 +88,13 @@ class Repo:
 
     def issues(self) -> dict[str, dict]:
         return {i["title"]: i for i in json.loads(self.state.read_text())["issues"].values()}
+
+    def by_number(self) -> dict[int, dict]:
+        return {i["number"]: i for i in json.loads(self.state.read_text())["issues"].values()}
+
+    def board(self) -> dict[int, str]:
+        rows = json.loads(self.state.read_text())["board"]
+        return {int(url.rsplit("/", 1)[1]): row["status"] for url, row in rows.items()}
 
     def edit(self, which: str, **changes: object) -> None:
         state = json.loads(self.state.read_text())
@@ -185,11 +202,115 @@ def test_the_caps_hold_back_what_is_over_them_for_a_later_run() -> None:
 
 def test_the_engine_lists_every_label_the_mirror_puts_on_an_issue() -> None:
     sys.path.insert(0, str(ENGINE))
-    import delivery  # noqa: PLC0415
+    import pm  # noqa: PLC0415
 
-    listed = {name for name, _, _ in delivery.MIRROR_LABELS}
+    listed = {name for name, _, _ in pm.MIRROR_LABELS}
     used = {label for i in mirrored().issues().values() for label in i["labels"]}
     assert used <= listed, used - listed
+
+
+def test_each_project_in_a_repository_keeps_to_its_own_issues() -> None:
+    repo = mirrored()  # the project at the repository root
+    web = [item("stage:launch", "ready"), item("gate:sign-in", "ready", parent="stage:launch")]
+    assert repo.run(web, "--project", "apps/web").returncode == 0
+    made = [i for i in repo.by_number().values() if "project:apps/web" in i["labels"]]
+    assert sorted(i["title"] for i in made) == ["launch", "sign-in"]  # its own sign-in, not the root's
+    assert "/blob/HEAD/apps/web/docs/design.md" in next(i for i in made if i["title"] == "launch")["body"]
+    assert all(not i["closed"] for i in made) and len(repo.by_number()) == len(LEDGER) + 2
+    for items, extra in ((web, ("--project", "apps/web")), (LEDGER, ())):
+        repo.run(items, *extra)
+        assert repo.writes() == []  # neither project closes or rewrites the other's issues
+
+
+OLD = "\n\n---\n<sub>Mirrored from the ledger.</sub>\n<!-- pm: pipeline/{kind}/{slug} -->"
+
+
+def old(kind: str, slug: str, title: str, labels: list[str], **more: object) -> dict:
+    return {"title": title, "body": f"Old text of {slug}." + OLD.format(kind=kind, slug=slug), "labels": labels, **more}
+
+
+def forerunners() -> Repo:
+    """A repository as this script's forerunner left it: old markers, old labels, a milestone-era vocabulary."""
+    repo = Repo()
+    repo.seed(
+        old("gate", "fetch", "fetch: pull the county file", ["pm", "gate", "project:pipeline", "stage:run", "in-flight"]),
+        old("gate", "parse", "parse: read it", ["pm", "gate", "later", "project:pipeline", "stage:run", "help wanted"]),
+        old("gate", "sign-in", "sign-in: I am signed in", ["pm", "gate", "project:pipeline"], closed=True, reason="COMPLETED"),
+        old("gate", "dropped", "dropped: no longer wanted", ["pm", "gate", "project:pipeline", "stage:run"]),
+        old("open", "which-county", "which-county: which one first?", ["pm", "open-question", "project:pipeline"]),
+        old("open", "answered", "answered: was it this?", ["pm", "open-question", "project:pipeline"]),
+        old("gate", "elsewhere", "elsewhere: another project's", ["pm", "gate", "project:other"]) | {
+            "body": "x\n<!-- pm: other/gate/elsewhere -->"
+        },
+    )
+    return repo
+
+
+NOW = [
+    item("stage:run", "active"),
+    item("gate:fetch", "active", parent="stage:run"),
+    item("gate:parse", "planned", parent="stage:run", depends_on=("gate:fetch",)),
+    item("gate:sign-in", "shipped"),
+    item("question:which-county", "open"),
+]
+
+
+def test_a_forerunners_issues_are_taken_over_in_place_never_duplicated() -> None:
+    repo = forerunners()
+    dry = repo.run(NOW, "--project", "pipeline", "--dry-run")
+    assert dry.returncode == 0, dry.stderr
+    assert dry.stderr.count("DRY gh issue create") == 1 and "--title run" in dry.stderr  # only the new stage
+    assert repo.writes() == [] and len(repo.by_number()) == 7
+    live = repo.run(NOW, "--project", "pipeline")
+    assert live.returncode == 0, live.stderr
+    after = repo.by_number()
+    assert len(after) == 8 and after[8]["title"] == "run"  # the same seven issues, and the stage
+    fetch, parse, shipped, dropped, asked, answered, other = (after[n] for n in range(1, 8))
+    assert sorted(fetch["labels"]) == ["kind:gate", "ledger", "project:pipeline", "state:active"]
+    assert "help wanted" in parse["labels"] and "later" not in parse["labels"] and parse["blocked_by"] == [1]
+    assert "<!-- pm:" not in fetch["body"] and "<!-- ledger-item v1" in fetch["body"] and fetch["parent"] == 8
+    assert shipped["closed"] and shipped["title"] == "sign-in: I am signed in"  # a fuller title is not shortened
+    assert dropped["closed"] and dropped["reason"] == "NOT_PLANNED"
+    assert answered["closed"] and answered["reason"] == "COMPLETED"  # a question that left was answered
+    assert not asked["closed"] and "kind:question" in asked["labels"]
+    assert other["labels"] == ["pm", "gate", "project:other"] and not other["closed"]  # another project's: untouched
+    repo.run(NOW, "--project", "pipeline")
+    assert repo.writes() == []
+
+
+def test_a_queue_issue_an_item_mentions_becomes_that_items_issue() -> None:
+    repo = Repo()
+    repo.seed(
+        {"title": "Exports are slow", "body": "It takes a minute.", "labels": ["needs-triage", "customer"]},
+        {"title": "An ordinary issue", "body": "Not in the queue.", "labels": ["bug"]},
+    )
+    items = [
+        item("gate:fast-export", "ready", body="Make exports fast, as asked in #1."),
+        item("gate:tidy", "ready", body="Related to #2, which is not a request."),
+    ]
+    assert repo.run(items).returncode == 0
+    after = repo.by_number()
+    assert len(after) == 3 and after[3]["title"] == "tidy"  # only the second item needed a new issue
+    taken = after[1]
+    assert taken["title"] == "fast-export" and "<!-- ledger-item v1" in taken["body"]
+    assert "It takes a minute." in taken["comments"][0] and len(taken["comments"]) == 1
+    assert sorted(taken["labels"]) == ["customer", "kind:gate", "ledger", "state:ready"]
+    assert after[2]["labels"] == ["bug"] and after[2]["body"] == "Not in the queue."
+    repo.run(items)
+    assert repo.writes() == []
+
+
+def test_the_project_board_follows_the_items_only_with_its_own_token() -> None:
+    repo = Repo()
+    assert repo.run(LEDGER, PM_PROJECT="example/2").returncode == 0
+    assert repo.board() == {}  # a Project named, but no token: not one call to it
+    result = repo.run(LEDGER, PM_PROJECT="example/2", PM_PROJECT_TOKEN="board-token")
+    assert result.returncode == 0, result.stderr
+    titles = {i["number"]: i["title"] for i in repo.by_number().values()}
+    status = {titles[number]: value for number, value in repo.board().items()}
+    assert status["add--entry"] == "In Progress" and status["sign-in"] == "Done" and status["share"] == "Todo"
+    repo.run(LEDGER, PM_PROJECT="example/2", PM_PROJECT_TOKEN="board-token")
+    assert repo.writes() == []
 
 
 if __name__ == "__main__":

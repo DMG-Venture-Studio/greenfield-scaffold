@@ -49,6 +49,7 @@ TOOLKIT_PIECES = (
     "harness_issues.py",
     "github_provision.py",
     "issue_mirror.py",
+    "plane_mirror.py",
 )
 
 
