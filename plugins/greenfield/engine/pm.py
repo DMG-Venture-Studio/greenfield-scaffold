@@ -30,7 +30,8 @@ AUDIT_LABELS = (
     ("harness-audit", "0e8a16", "The weekly audit's rollup issue; its comments are the review log"),
 )
 # The labels tools/toolkit/issue_mirror.py puts on the issues it owns; tests/toolkit holds the two lists equal.
-# It adds a project:<folder> label itself when a repository holds several projects.
+# It adds a project:<folder> label itself when a repository holds several projects. The last is the one issue
+# tools/toolkit/mirror_run.py opens when a mirror could not finish; mirror_run.py also makes it when it is missing.
 MIRROR_LABELS = (
     ("ledger", "0052cc", "Mirrored from the repository's ledger; edits here are overwritten"),
     ("kind:stage", "bfd4f2", "A stage: the parent of its gates"),
@@ -41,6 +42,7 @@ MIRROR_LABELS = (
     ("state:active", "0e8a16", "Being built now"),
     ("state:shipped", "6f42c1", "Accepted and recorded as done"),
     ("state:open", "ededed", "A question not yet answered"),
+    ("mirror-attention", "d93f0b", "The ledger mirror could not finish; closed by its next clean run"),
 )
 SWITCHES = {
     "HARNESS_ISSUES": "the weekly audit files its findings as issues",
@@ -153,6 +155,10 @@ def mirror_workflow() -> str:
 # (the project's id), the same items are also mirrored into that Plane project. GitHub and Plane are never synced
 # with each other; each is a projection of the ledger. With any of the three unset, Plane is not called.
 # Run it by hand with "dry run" ticked to see every write it would make, to GitHub and to Plane, without making one.
+# It never ends red because of the mirror: issues and work items are a view of the work, and a deploy that waits on
+# this commit's checks must not wait on a view. A ledger that cannot be printed, a mirror that refuses the items, and
+# a write GitHub or Plane refuses are each a warning on the run, and one issue labelled mirror-attention says what
+# went wrong; the next clean run closes it. tools/toolkit/mirror_run.py does this and explains it.
 name: ledger-issues
 
 on:
@@ -165,6 +171,7 @@ on:
       - "**/.claude/serial-build.json"
       - "tools/toolkit/issue_mirror.py"
       - "tools/toolkit/plane_mirror.py"
+      - "tools/toolkit/mirror_run.py"
       - ".github/workflows/ledger-issues.yml"
   workflow_dispatch:
     inputs:
@@ -193,45 +200,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Print each project's ledger as items
-        run: |
-          mkdir -p "$RUNNER_TEMP/ledger"
-          count=0
-          for config in $(git ls-files '.claude/serial-build.json' '*/.claude/serial-build.json'); do
-            folder=$(dirname "$(dirname "$config")")
-            if [ ! -f "$folder/{EMITTER}" ]; then
-              echo "no $folder/{EMITTER}; $folder is not mirrored"
-              continue
-            fi
-            count=$((count + 1))
-            sh "$folder/{EMITTER}" "$folder" > "$RUNNER_TEMP/ledger/$count.jsonl"
-            project="$folder"; [ "$folder" = . ] && project=""
-            printf '%s' "$project" > "$RUNNER_TEMP/ledger/$count.project"
-          done
-          echo "projects with a ledger: $count"
-      - name: GitHub issues
+      - name: Mirror each project's ledger into GitHub issues, and into Plane when it is configured
+        continue-on-error: true   # the backstop: even if the script itself breaks, no deploy waits on a view
         env:
           GH_TOKEN: ${{{{ github.token }}}}
           PM_PROJECT: ${{{{ vars.PM_PROJECT }}}}
           PM_PROJECT_TOKEN: ${{{{ secrets.PM_PROJECT_TOKEN }}}}
-          DRY: ${{{{ inputs.dry_run && '--dry-run' || '' }}}}
-        run: |
-          for items in "$RUNNER_TEMP"/ledger/*.jsonl; do
-            [ -f "$items" ] || continue
-            python3 tools/toolkit/issue_mirror.py "$items" --project "$(cat "${{items%.jsonl}}.project")" $DRY
-          done
-      - name: Plane, when it is configured
-        env:
           PLANE_API_KEY: ${{{{ secrets.PLANE_API_KEY }}}}
           PLANE_WORKSPACE: ${{{{ vars.PLANE_WORKSPACE }}}}
           PLANE_PROJECT: ${{{{ vars.PLANE_PROJECT }}}}
           PLANE_BASE_URL: ${{{{ vars.PLANE_BASE_URL || 'https://api.plane.so' }}}}
           DRY: ${{{{ inputs.dry_run && '--dry-run' || '' }}}}
-        run: |
-          for items in "$RUNNER_TEMP"/ledger/*.jsonl; do
-            [ -f "$items" ] || continue
-            python3 tools/toolkit/plane_mirror.py "$items" --project "$(cat "${{items%.jsonl}}.project")" $DRY
-          done
+        run: python3 tools/toolkit/mirror_run.py $DRY
 """
 
 

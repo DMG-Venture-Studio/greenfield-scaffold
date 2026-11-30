@@ -26,6 +26,7 @@ KIT_TESTS = (
     "test_github_provision.py",
     "test_issue_mirror.py",
     "test_plane_mirror.py",
+    "test_mirror_run.py",
     "test_adopt.py",
 )
 # envmap, the second plugin: its CLI and MCP server against a fake of each platform, and the copies greenfield ships.

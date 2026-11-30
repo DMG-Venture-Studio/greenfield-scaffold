@@ -40,7 +40,7 @@ import spec  # noqa: E402
 import web  # noqa: E402
 from intake import IntakeError, Project, load  # noqa: E402
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 TOOLKIT = HERE / "toolkit"
 IGNORABLE = {".git", ".DS_Store"}
 TOOLKIT_PIECES = (
@@ -51,6 +51,7 @@ TOOLKIT_PIECES = (
     "github_provision.py",
     "issue_mirror.py",
     "plane_mirror.py",
+    "mirror_run.py",
     "envmap.py",
 )
 

@@ -10,7 +10,16 @@ project's cancelled state, or its completed state when it was a question. Plane 
 with each other: both are projections of the same list. Nothing is read from Plane back into the repository.
 Standard library only.
 
+A refusal of one work item does not stop the others. Hosted Plane sits behind a firewall that turns away a
+request whose text looks like an attack, and a ledger quotes shell commands and SQL. When the firewall, not
+Plane, refuses a work item's text, the work item is written with the text withheld and a line saying where to
+read it, and a warning names the item. Any other refusal is reported with what Plane said and the run goes on
+to the next item.
+
 Usage: python plane_mirror.py items.jsonl [--project FOLDER] [--dry-run] [--max-new 50] [--max-close 10]
+
+Exit 4: Plane refused at least one write, or could not be read at all; the lines on stderr that start
+"refused:" say which. Lines that start "warning:" are writes that went through in a lesser form.
 
 Configured by the environment: PLANE_API_KEY, PLANE_WORKSPACE (the workspace's slug) and PLANE_PROJECT (the
 project's id); PLANE_BASE_URL when Plane is self-hosted. With any of the three unset it makes no call at all.
@@ -45,7 +54,38 @@ REV = re.compile(r"ledger rev ([0-9a-f]{12})")
 NAME_LIMIT = 255
 LISTED_FIELDS = "id,name,state,labels,parent,external_id,external_source,description_html"
 RETRIES = 5
-OK, TOO_MANY = 300, 429
+OK, FORBIDDEN, TOO_MANY = 300, 403, 429
+REFUSED = 4  # the exit code when Plane refused a write: the items were fine, the target was not
+TITLE = re.compile(r"<title>(.*?)</title>", re.DOTALL | re.IGNORECASE)
+WITHHELD = (
+    "Plane's firewall refused this item's text, so it is not shown here. Read it in the repository's ledger."
+)
+
+
+class RefusedError(Exception):
+    """Plane, or the firewall in front of it, said no to one call, or could not be reached."""
+
+    def __init__(self, call: str, status: int, said: str, *, front_door: bool) -> None:
+        super().__init__(f"{call}: {status} {said}" if status else f"{call}: {said}")
+        self.front_door = front_door  # a firewall in front of Plane turned the request away for what it held
+
+
+def refusal(call: str, status: int, text: str, ray: str) -> RefusedError:
+    """What a refused reply said, kept short. Plane answers in JSON; a page means something else answered.
+
+    Only a 403 page is the firewall judging the request. Any other page, such as a gateway's 502 while Plane
+    is down, says nothing about the text, so the text is not withheld for it.
+    """
+    try:
+        json.loads(text)
+    except ValueError:
+        title = TITLE.search(text)
+        page = " ".join(title.group(1).split()) if title else " ".join(text.split())[:120]
+        said = f"a page instead of Plane's reply, titled {page!r}" + (
+            f", Cloudflare ray {ray}" if ray else ""
+        )
+        return RefusedError(call, status, said, front_door=status == FORBIDDEN)
+    return RefusedError(call, status, text[:300], front_door=False)
 
 
 @dataclass(frozen=True)
@@ -72,30 +112,41 @@ class Plane:
     key: str
     dry: bool = False
     counts: dict[str, int] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)  # writes that went through in a lesser form
+    refused: list[str] = field(default_factory=list)  # writes that did not go through
 
-    def call(self, method: str, path: str, body: dict | None = None) -> dict | list:
-        """One request under the project's address; the run stops with what Plane said when it refuses."""
+    def ask(self, method: str, path: str, body: dict | None) -> tuple[int, str, str, str]:
+        """One request under the project's address: the reply's status, text, Retry-After and firewall id."""
         url = urlsplit(f"{self.base}/api/v1/workspaces/{self.workspace}/projects/{self.project}/{path}")
         secure = url.scheme == "https"
         target = url.path + (f"?{url.query}" if url.query else "")
         headers = {"X-API-Key": self.key, "Content-Type": "application/json"}
-        for attempt in range(RETRIES):
-            conn = (http.client.HTTPSConnection if secure else http.client.HTTPConnection)(
-                url.netloc, timeout=30
-            )
+        conn = (http.client.HTTPSConnection if secure else http.client.HTTPConnection)(url.netloc, timeout=30)
+        try:
             conn.request(method, target, json.dumps(body) if body is not None else None, headers)
             reply = conn.getresponse()
-            text = reply.read().decode()
+            text = reply.read().decode(errors="replace")
+            return reply.status, text, reply.getheader("Retry-After") or "", reply.getheader("cf-ray") or ""
+        finally:
             conn.close()
-            if reply.status == TOO_MANY and attempt < RETRIES - 1:
-                time.sleep(float(reply.getheader("Retry-After") or 2 ** (attempt + 1)))
+
+    def call(self, method: str, path: str, body: dict | None = None) -> dict | list:
+        """The reply to one request, waiting when Plane says to slow down; a refusal is raised."""
+        what = f"{method} {path.partition('?')[0]}"
+        for attempt in range(RETRIES):
+            try:
+                status, text, wait, ray = self.ask(method, path, body)
+            except (OSError, http.client.HTTPException) as error:
+                raise RefusedError(
+                    what, 0, f"Plane could not be reached ({error!r})", front_door=False
+                ) from error
+            if status == TOO_MANY and attempt < RETRIES - 1:
+                time.sleep(float(wait or 2 ** (attempt + 1)))
                 continue
-            if reply.status >= OK:
-                raise SystemExit(
-                    f"Plane refused {method} {path.partition('?')[0]}: {reply.status} {text[:300]}"
-                )
+            if status >= OK:
+                raise refusal(what, status, text, ray)
             return json.loads(text) if text.strip() else {}
-        raise SystemExit(f"Plane kept answering {TOO_MANY} to {method} {path.partition('?')[0]}")
+        raise RefusedError(what, TOO_MANY, "Plane kept saying to slow down", front_door=False)
 
     def listed(self, path: str, **params: str) -> list[dict]:
         """Every row of a listing, following Plane's cursor from page to page."""
@@ -112,12 +163,13 @@ class Plane:
                 return rows
 
     def send(self, what: str, method: str, path: str, body: dict) -> dict:
-        """One write to Plane, or only printed in a dry run; counted under what."""
-        self.counts[what] = self.counts.get(what, 0) + 1
+        """One write to Plane, or only printed in a dry run; counted under what once it went through."""
         if self.dry:
             print("DRY", method, path, json.dumps(body)[:200], file=sys.stderr)
-            return {}
-        reply = self.call(method, path, body)
+            reply: dict | list = {}
+        else:
+            reply = self.call(method, path, body)
+        self.counts[what] = self.counts.get(what, 0) + 1
         return reply if isinstance(reply, dict) else {}
 
 
@@ -186,8 +238,12 @@ class Project:
         return {i for name, i in self.labels.items() if name.startswith(MANAGED_PREFIXES) or name == BLOCKED}
 
 
-def render(item: Item, project: Project) -> tuple[str, str]:
-    """A work item's description, and the revision of it: a hash that says whether Plane's copy is current."""
+def render(item: Item, project: Project, *, withheld: bool = False) -> tuple[str, str]:
+    """A work item's description, and the revision of it: a hash that says whether Plane's copy is current.
+
+    With the text withheld, the description holds only the links and a line saying why. It carries the same
+    revision, so the next run sees Plane's copy as current and the text is tried again only when it changes.
+    """
     base = f"{project.repo_url}/blob/HEAD/{project.folder + '/' if project.folder else ''}"
     links = "".join(f"\n- [{label}]({base}{path})" for label, path in item.links)
     text = item.body + (f"\n\n**Links**{links}" if links else "")
@@ -195,6 +251,9 @@ def render(item: Item, project: Project) -> tuple[str, str]:
     note = (
         "Mirrored from the repository's ledger; an edit made here is overwritten. Change the ledger instead."
     )
+    if withheld:
+        ledger = f"[The repository]({project.repo_url}/tree/HEAD/{project.folder})"
+        text = f"{WITHHELD}\n\n**Links**\n- {ledger}{links}"
     return to_html(text) + f"<p><em>{note} (ledger rev {rev})</em></p>", rev
 
 
@@ -289,6 +348,27 @@ def sync_blockers(item: Item, row: dict, project: Project) -> None:
         project.plane.send("blockers removed", "POST", f"{path}remove/", {"related_issue": gone})
 
 
+def write(item: Item, project: Project, ident: str, body: dict) -> dict:
+    """Create an item's work item, or change the one with this id; text the firewall refuses is withheld."""
+    plane = project.plane
+    what, method, path = "created", "POST", "work-items/"
+    if ident:
+        what, method, path = "updated", "PATCH", f"work-items/{ident}/"
+    try:
+        return plane.send(what, method, path, body)
+    except RefusedError as first:
+        if not (first.front_door and "description_html" in body):
+            raise
+        shorter = body | {"description_html": render(item, project, withheld=True)[0]}
+        reply = plane.send(what, method, path, shorter)
+        plane.counts["text withheld"] = plane.counts.get("text withheld", 0) + 1
+        plane.warnings.append(
+            f"{project.prefix}{item.key}: its text was refused ({first}), so its work item says where to "
+            "read it instead. It is tried again when the item's text changes."
+        )
+        return reply
+
+
 def apply(item: Item, project: Project, max_new: int) -> bool:
     """Create or update one item's work item and its blockers; False when it must wait for a later run."""
     plane, want = project.plane, wanted(item, project)
@@ -298,13 +378,22 @@ def apply(item: Item, project: Project, max_new: int) -> bool:
             return False
         new = {key: value for key, value in want.items() if key != "rev" and value}
         new |= {"external_id": project.prefix + item.key, "external_source": project.source}
-        row = plane.send("created", "POST", "work-items/", new) or {"id": ""}
+        row = write(item, project, "", new) or {"id": ""}
         project.ids[item.key] = row.get("id", "")
     elif diff := changes(item, row, want, project.managed()):
-        plane.send("updated", "PATCH", f"work-items/{row['id']}/", diff)
+        write(item, project, row["id"], diff)
     if row.get("id"):
         sync_blockers(item, row, project)
     return True
+
+
+def attempt(item: Item, project: Project, max_new: int) -> bool:
+    """Apply one item; a refusal is recorded against it and the run goes on to the next item."""
+    try:
+        return apply(item, project, max_new)
+    except RefusedError as error:
+        project.plane.refused.append(f"{project.prefix}{item.key}: {error}")
+        return True  # not waiting for room: the next run tries it again and says so again if it is refused
 
 
 def retire(items: list[Item], project: Project, limit: int) -> int:
@@ -318,8 +407,12 @@ def retire(items: list[Item], project: Project, limit: int) -> int:
     for row in gone[:limit]:
         answered = bool(answered_labels & set(row.get("labels") or []))
         state = project.states.get("completed" if answered else "cancelled")
-        if state:
+        if not state:
+            continue
+        try:
             project.plane.send("retired", "PATCH", f"work-items/{row['id']}/", {"state": state})
+        except RefusedError as error:
+            project.plane.refused.append(f"{row.get('external_id')}: {error}")
     return len(gone[limit:])
 
 
@@ -327,9 +420,10 @@ def mirror(items: list[Item], plane: Plane, folder: str, limits: tuple[int, int]
     """Bring the Plane project's work items in line with the items; return what was written, by kind."""
     project = load(plane, folder, items)
     # Parents come first in the list, so they exist before their children.
-    waiting = sum(1 for item in items if not apply(item, project, limits[0]))
+    waiting = sum(1 for item in items if not attempt(item, project, limits[0]))
     waiting += retire(items, project, limits[1])
-    return plane.counts | {"waiting for a later run": waiting}
+    refused = {"refused": len(plane.refused)} if plane.refused else {}
+    return plane.counts | refused | {"waiting for a later run": waiting}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -354,8 +448,15 @@ def main(argv: list[str] | None = None) -> int:
     base = os.environ.get("PLANE_BASE_URL", "https://api.plane.so").rstrip("/")
     plane = Plane(base, workspace, project, key, dry=args.dry_run)
     folder = args.project.strip("/")
-    print(json.dumps(mirror(items, plane, folder, (args.max_new, args.max_close)), sort_keys=True))
-    return 0
+    try:
+        print(json.dumps(mirror(items, plane, folder, (args.max_new, args.max_close)), sort_keys=True))
+    except RefusedError as error:  # the project could not be read, so no work item was compared or written
+        plane.refused.append(f"reading the Plane project: {error}")
+    for line in plane.warnings:
+        print(f"warning: {line}", file=sys.stderr)
+    for line in plane.refused:
+        print(f"refused: {line}", file=sys.stderr)
+    return REFUSED if plane.refused else 0
 
 
 if __name__ == "__main__":

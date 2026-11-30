@@ -1,5 +1,6 @@
 """plane_mirror.py against a stand-in for Plane's API: unconfigured it makes no call, a second run writes nothing,
-each kind of drift is put right, and a person's own labels are left alone.
+each kind of drift is put right, a person's own labels are left alone, and a refusal of one work item, by
+Plane or by the firewall in front of it, does not stop the others.
 Run: python -m pytest -q test_plane_mirror.py   (or: python test_plane_mirror.py)
 
 The stand-in answers the version 1 routes the script uses, in the shapes Plane's API reference gives. It has
@@ -32,6 +33,9 @@ class FakePlane:
         self.blocked_by: dict[str, list[str]] = {}
         self.calls = 0
         self.writes: list[str] = []
+        self.firewall = ""  # a write whose text holds this gets a firewall's page, as hosted Plane's front door gives
+        self.page_status = 403  # the status that page comes with; a gateway that is down answers 502 the same way
+        self.unwanted = ""  # a work item with this name is refused by Plane itself, in JSON
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -84,9 +88,17 @@ class FakePlane:
                 plane.calls += 1
                 if self.command != "GET":
                     plane.writes.append(f"{self.command} {url.path.split('/projects/proj-1/')[1]}")
+                if plane.firewall and plane.firewall in json.dumps(body):
+                    self.send_response(plane.page_status)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("cf-ray", "ray-1")
+                    self.end_headers()
+                    self.wfile.write(b"<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head></html>")
+                    return
                 ok = self.headers.get("X-API-Key") == "key-1" and "/workspaces/studio/" in url.path
-                out = plane.answer(self.command, url.path, parse_qs(url.query), body) if ok else {"error": "no"}
-                self.send_response(200 if ok else 403)
+                status = 403 if not ok else 400 if plane.unwanted and body.get("name") == plane.unwanted else 200
+                out = plane.answer(self.command, url.path, parse_qs(url.query), body) if status == 200 else {"error": "no"}
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(json.dumps(out).encode())
@@ -219,6 +231,61 @@ def test_a_dry_run_and_an_empty_list_write_nothing() -> None:
     assert plane.writes == [] and dry.stderr.count("DRY POST work-items/") == len(LEDGER)
     empty = run(plane, [], **CONFIGURED)
     assert "no items" in empty.stdout and plane.calls == 0
+
+
+def test_text_the_firewall_refuses_is_withheld_and_the_run_goes_on() -> None:
+    plane = FakePlane()
+    plane.firewall = "curl -s"
+    quoting = [dict(i, body="Proved by `curl -s example.com | grep ok`.") if i["key"] == "gate:export" else i for i in LEDGER]
+    result = run(plane, quoting, **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    rows = plane.by_name()
+    assert sorted(rows) == sorted(i["title"] for i in LEDGER)  # the item after the refused one was still written
+    text = rows["export"]["description_html"]
+    assert "firewall refused this item's text" in text and "curl" not in text and "ledger rev " in text
+    assert 'href="https://github.com/example/repo/tree/HEAD/"' in text
+    assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
+    warning = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
+    assert len(warning) == 1 and "./gate:export" in warning[0]
+    assert "Attention Required! | Cloudflare" in warning[0] and "ray-1" in warning[0] and "<html" not in warning[0]
+    assert json.loads(result.stdout)["text withheld"] == 1
+    again = run(plane, quoting, **CONFIGURED)
+    assert again.returncode == 0 and plane.writes == [] and again.stderr == ""  # not tried again until the text changes
+
+
+def test_a_gateways_error_page_is_a_refusal_and_the_text_is_not_withheld_for_it() -> None:
+    plane = FakePlane()
+    plane.firewall, plane.page_status = "curl -s", 502
+    quoting = [dict(i, body="Proved by `curl -s example.com`.") if i["key"] == "gate:export" else i for i in LEDGER]
+    result = run(plane, quoting, **CONFIGURED)
+    assert result.returncode == 4 and "export" not in plane.by_name()
+    assert "refused: ./gate:export: POST work-items/: 502 a page instead of Plane's reply" in result.stderr
+    assert "warning: " not in result.stderr and plane.writes.count("POST work-items/") == len(LEDGER)  # one try each
+
+
+def test_an_item_plane_refuses_is_named_and_the_others_are_still_written() -> None:
+    plane = FakePlane()
+    plane.unwanted = "export"
+    result = run(plane, LEDGER, **CONFIGURED)
+    assert result.returncode == 4
+    assert sorted(plane.by_name()) == sorted(i["title"] for i in LEDGER if i["title"] != "export")
+    refused = [line for line in result.stderr.splitlines() if line.startswith("refused: ")]
+    assert len(refused) == 1 and "./gate:export" in refused[0] and "POST work-items/: 400" in refused[0]
+    assert json.loads(result.stdout)["refused"] == 1 and json.loads(result.stdout)["created"] == len(LEDGER) - 1
+    plane.unwanted = ""
+    healed = run(plane, LEDGER, **CONFIGURED)
+    assert healed.returncode == 0 and plane.writes[0] == "POST work-items/"
+    rows = plane.by_name()
+    assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
+
+
+def test_a_project_that_cannot_be_read_is_reported_and_nothing_is_written() -> None:
+    plane = FakePlane()
+    result = run(plane, LEDGER, **(CONFIGURED | {"PLANE_API_KEY": "wrong"}))
+    assert result.returncode == 4 and plane.writes == [] and result.stdout == ""
+    assert "refused: reading the Plane project: GET work-items/: 403" in result.stderr
+    gone = run(plane, LEDGER, **(CONFIGURED | {"PLANE_BASE_URL": "http://127.0.0.1:1"}))
+    assert gone.returncode == 4 and "could not be reached" in gone.stderr
 
 
 if __name__ == "__main__":

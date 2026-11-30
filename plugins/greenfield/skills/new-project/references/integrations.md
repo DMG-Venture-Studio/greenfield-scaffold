@@ -206,6 +206,16 @@ Plane's API, in the same workflow: a work item per item, found again by its exte
 parent and blockers. It needs the secret `PLANE_API_KEY` and the variables `PLANE_WORKSPACE` and
 `PLANE_PROJECT`; with any unset it makes no call. GitHub and Plane are never synced with each other.
 
+**The mirror never holds a deploy, since 0.5.0.** Issues and work items are a view of the work, and a host
+that waits on a commit's checks before deploying (Railway does) would otherwise wait on that view. So the
+workflow runs one script, `tools/toolkit/mirror_run.py`, which ends green whatever happens: a ledger that
+cannot be printed or prints nothing, items the mirror refuses (too many left at once), and a write GitHub or
+Plane refuses are each a warning on the run, and one issue labelled `mirror-attention` says what went wrong
+and in which run. The next clean run closes it. One target failing does not stop the other. In Plane, one
+refused work item no longer stops the rest; and when hosted Plane's firewall turns away an item's text (a
+ledger quotes shell commands, which can look like an attack), the work item is written with a line saying
+where to read the text instead, and the run warns once.
+
 **Releases.** `.github/workflows/release.yml` publishes a GitHub release when a version tag (`v*`) is pushed,
 and never creates a tag itself. With serial-build 0.10.0 or later each project's `release-check.sh` is asked
 first whether the tagged commit is releasable (every shipped gate accepted, none in flight) and supplies the
