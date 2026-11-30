@@ -98,6 +98,13 @@ Ask in one or two rounds:
   account), the repository name, and private or public. Private is recommended. Also whether to create
   the remote now. Recommend "now" when a GitHub tool that creates repositories is available, else
   "first session". `references/delivery.md` covers both.
+- **People.** The GitHub username of each person who will work in the repository, the owner first (the
+  same `get_me` gives the owner's). They go in `people`; the first is named in CODEOWNERS for the files
+  every stream of work shares. Leave out anyone who will only use a project-management tool and never
+  GitHub. Offer "only me" first.
+- **Inbound reports.** Which outside services will file reports as issues: an error tracker, the deploy
+  platform (`sentry`, `railway`). Each becomes a `source:` label beside `needs-triage`, the label of the
+  shared queue. None is fine; they can be added to the manifest later.
 - **Add-ons**, explained from `references/integrations.md`:
   - serial-build, the harness: recommended when one person will run each slice and accept it;
   - agent-skills: recommended;
@@ -180,7 +187,9 @@ Report consequence first, in at most ten lines:
   ```
 
 - what that session does: the push if needed, the plugins, the harness if on, then the enforcement
-  build in order.
+  build in order, ending with the GitHub settings: it applies `.github/provision.toml` (labels, the rule
+  that a pull request needs a passing `check` job, environments) and proves a failing pull request cannot
+  merge. Say that one setting has no API and is theirs to set by hand; the session prints it.
 
 Then offer, in one line, a weekly scheduled task for the harness audit, using
 `tools/toolkit/weekly-harness-audit.md` as its prompt. It needs the repository on GitHub. Create it

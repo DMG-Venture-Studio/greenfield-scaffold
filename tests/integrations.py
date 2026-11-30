@@ -2,7 +2,7 @@
 
     python3 tests/integrations.py --harness <clone of serial-build-harness> --factory <clone of factory>
 
-Proven at serial-build-harness 60454e1 and factory 8af1165. Each fixture with serial_build on is
+Proven at serial-build-harness 0.6.0 (47e34dc) and factory 8af1165. Each fixture with serial_build on is
 generated, then the harness's own scripts run on it as /serial-build:scope's "scoped" path would. factory's
 installer then runs on the result, and the files it skips must be exactly the two the bootstrap prompt merges.
 """

@@ -22,6 +22,8 @@ with `/greenfield:new-project`, optionally followed by a pitch.
    - the toolkit;
    - `CONSTRAINTS.md`, the conventions and enforcement documents, and the first decision record;
    - the agent context and kits;
+   - the CI workflow, and `.github/provision.toml`, the list of what the repository must hold on GitHub
+     (labels, the rule on the default branch, environments);
    - for the harness, its answers and config;
    - the bootstrap prompt.
 
@@ -30,8 +32,8 @@ with `/greenfield:new-project`, optionally followed by a pitch.
    `gh repo create`.
 4. **Hand-over.** You run one command in the project folder:
    `claude "$(cat docs/decisions/sources/<date>-bootstrap-prompt.md)"`. The first session pushes,
-   installs the plugins, runs the harness's scope, builds the remaining enforcement in a fixed order, and
-   finishes with evidence.
+   installs the plugins, runs the harness's scope, builds the remaining enforcement in a fixed order,
+   applies the GitHub settings and proves a failing pull request cannot merge, and finishes with evidence.
 
 ## Add-ons and kits
 
@@ -45,12 +47,16 @@ with `/greenfield:new-project`, optionally followed by a pitch.
 | agent-house | an agent or a model adapter | An `agent-runs` skill: traced spans, scored runs, a baseline gate. |
 | harness audit | always | `harness_audit.py`: context budgets, missing paths, duplicated text, repeated checks, as a commit gate and a weekly report. Includes the `harness-auditor` agent, the weekly workflow and `harness_issues.py`. |
 
+| GitHub settings and CI | always | A CI job named `check` generated from the checks; `github_provision.py`, which applies the manifest with `gh` and reports drift. No required review while one person works in the repository. |
+| issue mirror | with serial-build 0.7.0 or later | `issue_mirror.py`: the roadmap's stages and gates as GitHub issues, one way, off until a repository variable turns it on. |
+
 `skills/new-project/references/integrations.md` records what was proven about each, and how.
 
 ## Requirements
 
 Python 3.12 or later, or uv, which fetches it. Git. To create the remote from the session, a connected
-GitHub tool; otherwise `gh` on your machine for the first session. The generated project needs uv,
+GitHub tool; otherwise `gh` on your machine for the first session. Applying the GitHub settings needs `gh`
+signed in as someone who administers the repository. The generated project needs uv,
 and npm for a front end.
 
 ## Developing

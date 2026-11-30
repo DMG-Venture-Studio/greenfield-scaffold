@@ -25,6 +25,9 @@ creates the GitHub repository, and hands Claude Code a prompt for its first sess
 - **Agent context that bloats or goes stale.** The harness audit measures four things: what loads into
   every session, docs that name files that don't exist, duplicated text, and checks repeated at every
   stage. Its budgets only go down.
+- **Checks only one machine runs.** Hooks hold the person whose machine they are on. A partner editing by
+  hand, or a cloud agent, pushes with nothing run. The engine generates CI as one job named `check` and a
+  manifest of what GitHub must hold; a script applies it, so `main` takes only pull requests that passed.
 - **Add-ons that fight each other.** One interview feeds the spec, the serial-build harness's answers and
   the checks list. The conflicts between the add-ons are resolved and tested.
 
@@ -60,6 +63,7 @@ in Developing below.
    - runs the harness scope if it is on;
    - builds the rest of the enforcement in a fixed order (check runner, git hooks, Claude Code hooks,
      project checks, agent context, CI);
+   - applies the GitHub settings from the manifest and proves a failing pull request cannot merge;
    - finishes with evidence.
 
 ## What a generated project holds
@@ -69,7 +73,8 @@ project-spec.toml          the architecture, declared once: nouns, operations, w
 contracts.toml             import contracts rendered from the spec (never edited by hand)
 src/<package>/             kernel, catalog, flows, adapters, surfaces, boot, one package per noun
 tests/                     pytest, tests/<noun>/test_<role>.py
-tools/toolkit/             the pinned toolkit: contracts renderer, plant runner, harness audit
+tools/toolkit/             the pinned toolkit: contracts renderer, plant runner, harness audit, the script
+                           that applies the GitHub manifest, the issue mirror
 plants.toml                one planted violation per starter check (web/plants.toml with a front end)
 ruff.toml                  select = ["ALL"], a short reasoned ignore list, limits, banned APIs
 harness.toml               context budgets for the harness audit
@@ -77,7 +82,8 @@ CONSTRAINTS.md             every check, its command, when it runs, and whether i
 docs/tech/                 the conventions, how they are enforced, and the threat model the checks defend against
 docs/decisions/            dated decision records; sources/ keeps the briefs and the bootstrap prompt
 .claude/                   path-scoped architecture rule, settings, kit skills, the harness auditor
-.github/workflows/         the weekly harness audit
+.github/workflows/         CI as one job named `check`, the weekly harness audit, the issue mirror
+.github/provision.toml     what the repository must hold on GitHub: labels, the branch rule, environments
 web/                       with a front end: TypeScript, dependency-cruiser, ls-lint, Biome
 ```
 
@@ -96,6 +102,8 @@ full rules are in `plugins/greenfield/engine/templates/docs/conventions.md`.
 | [better-cli](https://github.com/yogin16/better-cli) | a CLI way in | Its skill, vendored with its licence. Its own marketplace entry does not install on Claude Code 2.1.294; this repo's marketplace lists it with a corrected entry. |
 | [mcp-legibility](https://github.com/DMG-Venture-Studio/mcp-legibility) | an MCP way in | The plugin, plus a skill for building an MCP surface a cold agent can use. |
 | [agent-house](https://github.com/addyosmani/agent-house) | an agent or a model adapter | A skill for tracing model calls, scoring runs and holding a baseline. |
+| GitHub settings and CI | always | A generated CI job named `check`; a manifest of labels, the rule on the default branch and environments; a script that applies it with `gh` and reports drift. |
+| issue mirror | with serial-build 0.7.0 or later | The roadmap's stages and gates as GitHub issues, one way, off until a repository variable turns it on. |
 | harness audit | always | Context budgets, missing paths, duplicated text, repeated checks, as a commit gate and a weekly report with an auditor agent. |
 
 `plugins/greenfield/skills/new-project/references/integrations.md` records what was proven about each,
@@ -105,14 +113,15 @@ and how.
 
 | Suite | Shows |
 |---|---|
-| `python3 tests/run.py` | Covers the harness audit kit's 10 plants and 10 refused intakes, each refused for the right reason with nothing written. Then four fixture projects: a 3-noun Postgres app with a web front end and every add-on; an edge case; an MCP and agent-tools app; and a 1-noun CLI. Each passes ruff, format, pyrefly, the contracts and their drift check, deptry, pytest, the harness gate and `python -m <package>`. Each has no high or medium audit finding, and every plant is caught: 21 to 27 Python plants, plus 15 web plants with a front end. |
-| `python3 tests/integrations.py --harness <clone> --factory <clone>` | serial-build's own scripts treat the scaffold as already scoped and render into it without overwriting anything. Its canon check passes 10 of 10, and the harness gate still passes afterwards. factory's installer skips exactly the two files the bootstrap prompt merges. Tested against serial-build-harness 60454e1 and factory 8af1165. |
+| `python3 tests/run.py` | Covers the toolkit's own tests (33: the harness audit's 10 plants, the plant runner, the audit's issue sync, the script that applies the GitHub manifest and the issue mirror, the last three against a stand-in for `gh` that keeps state) and 11 refused intakes, each refused for the right reason with nothing written. Then four fixture projects: a 3-noun Postgres app with a web front end and every add-on; an edge case; an MCP and agent-tools app; and a 1-noun CLI. Each passes ruff, format, pyrefly, the contracts and their drift check, deptry, pytest, the harness gate and `python -m <package>`. Each has no high or medium audit finding, and every plant is caught: 21 to 27 Python plants, plus 15 web plants with a front end. |
+| `python3 tests/integrations.py --harness <clone> --factory <clone>` | serial-build's own scripts treat the scaffold as already scoped and render into it without overwriting anything. Its canon check passes 10 of 10, and the harness gate still passes afterwards. factory's installer skips exactly the two files the bootstrap prompt merges. Tested against serial-build-harness 0.6.0 (47e34dc) and factory 8af1165. |
 
 ## Requirements
 
 - Python 3.12 or later, or uv, which fetches it.
 - git.
 - To create the remote from the session, a connected GitHub tool; otherwise `gh` on your machine.
+- To apply the GitHub settings, `gh` signed in as someone who administers the repository.
 - Generated projects need uv, and npm for a front end.
 
 ## Developing

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import commands
+import delivery
 from intake import Project
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -45,6 +46,7 @@ def _values(p: Project) -> dict[str, str]:
         "first_operation": p.first_operation,
         "web_plants": " (`plants.toml` and `web/plants.toml`)" if p.web else " (`plants.toml`)",
         "owner": p.owner_name or "the owner",
+        "test_database": f" named by `{delivery.TEST_DATABASE_ENV}`, which CI sets" if p.database == "postgres" else "",
         "threat_model_readers": (
             ", and so do serial-build's red-breaker and red-fixer: the serial-build config names it as the threat "
             "model, so every red brief carries a copy"

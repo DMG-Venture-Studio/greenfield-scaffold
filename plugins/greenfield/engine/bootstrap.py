@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import commands
+import delivery
 from intake import Project
 
 FACTORY_REF = "8af1165"
@@ -104,6 +105,57 @@ def _kits(p: Project) -> str:
     return ("\n" + "\n".join(out)) if out else ""
 
 
+def _has_remote(p: Project) -> bool:
+    return bool(p.repo.get("org")) and p.repo.get("remote", "none") != "none"
+
+
+def _ci(p: Project) -> str:
+    database = (
+        f" The store tests find their throwaway database through `{delivery.TEST_DATABASE_ENV}`; the job starts one."
+        if p.database == "postgres"
+        else ""
+    )
+    return (
+        f"6. **CI.** `.github/workflows/ci.yml` is already here: one job named `{delivery.CHECK_JOB}` that runs every "
+        "starter check as a step on each push to `main` and each pull request, and a weekly `plants` job. Never "
+        f"rename the job: the rule on the default branch requires it by that name.{database} Add each check you built "
+        f"in step 4 as a step of `{delivery.CHECK_JOB}`, with the command its row in `CONSTRAINTS.md` names, and add "
+        "the ledger counts to the weekly job. `.github/workflows/harness-audit.yml` is here too: the weekly harness "
+        "audit, its auditor when `vars.HARNESS_MODEL` is `true`, and issues when `vars.HARNESS_ISSUES` is. Before "
+        "going on, run `uv run python tools/toolkit/harness_audit.py --time-hooks` and fix every high or medium "
+        "finding your own work caused."
+    )
+
+
+def _settings(p: Project) -> str:
+    """Step 7: put the manifest's labels, branch rule and environments on GitHub, then prove the rule holds."""
+    if not _has_remote(p):
+        return (
+            f"7. **GitHub settings.** No remote was asked for, so skip this step. `{delivery.MANIFEST}` lists what "
+            "the repository would hold on GitHub; apply it with `tools/toolkit/github_provision.py` when one exists."
+        )
+    owner = p.owner_name or "the owner"
+    mirror = (
+        f' The mirror of the roadmap into issues stays off until {owner} sets `{delivery.MIRROR_SWITCH} = "true"` '
+        f"there and applies; it also needs serial-build's `gate-items.sh` at `{delivery.EMITTER}`, which serial-build "
+        "0.7.0 or later copies in with `gate-items.sh --install`."
+        if p.addons["serial_build"]
+        else ""
+    )
+    return (
+        f"7. **GitHub settings, last of the enforcement.** `{delivery.MANIFEST}` lists what the repository holds on "
+        f"GitHub: the labels, the rule on the default branch (a pull request whose `{delivery.CHECK_JOB}` job passed; "
+        "no approving review, because an author cannot approve their own), the environments and the switches for the "
+        "scheduled workflows. `uv run python tools/toolkit/github_provision.py --check` shows what differs and writes "
+        "nothing; without `--check` it applies. Run it only now: once the rule is on, `main` takes no direct push, so "
+        "every later change is a branch and a pull request. Show `--check` exiting 0 afterwards, and give each "
+        f"`by hand` line it prints to {owner}, who sets it in the repository's settings; do not report those as done. "
+        "Then prove the rule the way every check is proven: push a branch with one planted violation, open a pull "
+        f"request, show its `{delivery.CHECK_JOB}` run failing and `gh pr merge` refused, then close the pull request "
+        f"and delete the branch.{mirror}"
+    )
+
+
 def _skeleton(p: Project) -> str:
     noun = p.first_noun.name
     web = (
@@ -113,15 +165,15 @@ def _skeleton(p: Project) -> str:
     )
     if p.addons["serial_build"]:
         return (
-            f"7. **The first gate.** The walking skeleton is the first gate, `{p.harness['first_gate_slug']}`: "
+            f"8. **The first gate.** The walking skeleton is the first gate, `{p.harness['first_gate_slug']}`: "
             f"`{p.first_operation}` as one slice through every role it needs and every way in it declares{web}. "
             "Do not build it as part of this session's enforcement work: plan it with `/serial-build:gate`, which "
             f"runs the adversarial review, and {p.owner_name} accepts it by running its demo."
         )
     return (
-        f"7. **Walking skeleton.** One operation, `{p.first_operation}`, as a full slice: `ops` and the roles it "
+        f"8. **Walking skeleton.** One operation, `{p.first_operation}`, as a full slice: `ops` and the roles it "
         f"needs, a migration owned by `{noun}` if it owns a table, reachable from every declared way in through "
-        f"the catalog, with its parity test{web}."
+        f"the catalog, with its parity test{web}. With the rule from step 7 on, it arrives as a pull request."
     )
 
 
@@ -147,7 +199,7 @@ def _factory(p: Project) -> str:
         else "      - Anything adding a user-visible feature"
     )
     return f"""
-8. **factory, last.** Once merged, its settings deny edits to `.claude/settings.json`, `AGENTS.md` and its gate
+9. **factory, last.** Once merged, its settings deny edits to `.claude/settings.json`, `AGENTS.md` and its gate
    script, which would block the steps above. Its installer never overwrites a file; {skip_text}.
    - `git clone https://github.com/addyosmani/factory /tmp/factory && git -C /tmp/factory checkout {FACTORY_REF}`,
      then `/tmp/factory/install.sh --dry-run .` and `/tmp/factory/install.sh .`.
@@ -230,6 +282,7 @@ scaffolder bug, not something to fix in this project.
 - Every check you add gets at least one plant in `plants.toml`{" (or `web/plants.toml`)" if p.web else ""} before you rely on
   it. Run `prove_checks.py` after each check; a check whose plant is MISSED is not done.
 - Commit after each step with a message that says what the check refuses and names the plant that proved it.
+  Steps 1 to 6 commit straight to `main`; from step 7 on, `main` takes only pull requests.
 
 ## Build, in this order
 
@@ -245,17 +298,16 @@ scaffolder bug, not something to fix in this project.
 5. **Agent context.** Path-scoped rules under `.claude/rules/`, one per noun and tier, rendered from the spec
    and the module docstrings, with their drift check. The reviewer agents, each answering one question and
    flagging rather than blocking: {"authority and sprawl (serial-build already ships an adversarial reviewer and a red-breaker)" if p.addons["serial_build"] else "adversarial, authority and sprawl"}, wired into the pre-push review check.
-6. **CI** running `make check` and the tests on every push and pull request, plus a weekly job that runs the
-   plants and posts the ledger counts. `.github/workflows/harness-audit.yml` is already here: the weekly
-   harness audit, its auditor when `vars.HARNESS_MODEL` is `true`, and issues when `vars.HARNESS_ISSUES` is.
-   Before finishing, run `uv run python tools/toolkit/harness_audit.py --time-hooks` and fix every high or
-   medium finding your own work caused.
+{_ci(p)}
+{_settings(p)}
 {_skeleton(p)}{_factory(p)}
 ## Finish with one message containing
 
 - the output of `make check`;
 - the output of every `prove_checks.py` run, every line `caught`;
 - the refused `git commit --no-verify` attempt, shown;
+- with a remote, `github_provision.py --check` exiting 0, the pull request refused a merge, and every `by hand`
+  line still waiting on a person;
 - the list of ledgers, each empty;
 - `CONSTRAINTS.md` with no row left "to build", or the reason each remaining one is not;
 - anything in the conventions or the enforcement document you could not hold mechanically, with the reason,
