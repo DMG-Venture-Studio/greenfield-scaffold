@@ -1,8 +1,11 @@
-"""The plant runner runs each plant's named check and nothing else, and still proves the tree comes back clean.
-Run: python -m pytest -q test_prove_checks.py"""
+"""prove_checks.py against toy trees. The runner runs each plant's named check and nothing else, proves the
+tree comes back clean, and names a check that fails only on the final clean-tree re-run with its output, so a
+flaky check is diagnosable from the CI log.
+Run: python -m pytest -q test_prove_checks.py   (or: python test_prove_checks.py)"""
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -86,5 +89,56 @@ def test_a_dirty_tree_is_refused_before_any_plant() -> None:
     assert runs_of(root) == {"alpha": 1, "beta": 0, "gamma": 0}
 
 
+NO_BAD = "import sys\nsys.exit('found bad' if 'bad' in open('target.txt').read() else 0)\n"
+# Fails while its flag file is set (its plant), and on the run numbered fail_on: with one plant of its own it
+# runs three times (the baseline, its plant, the final re-run), so fail_on=3 fails only the final re-run.
+FLAKY = (
+    "import pathlib, sys\n"
+    "p = pathlib.Path(sys.argv[1])\n"
+    "n = int(p.read_text() or 0) + 1 if p.exists() else 1\n"
+    "p.write_text(str(n))\n"
+    "if 'set' in open('flag.txt').read(): sys.exit('flag set')\n"
+    "sys.exit(f'flaked on run {n}' if n == {fail_on} else 0)\n"
+)
+
+
+def prove(fail_on: int) -> subprocess.CompletedProcess[str]:
+    tree, state = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+    (tree / "target.txt").write_text("fine\n")
+    (tree / "flag.txt").write_text("")
+    (tree / "no_bad.py").write_text(NO_BAD)
+    (tree / "flaky.py").write_text(FLAKY.replace("{fail_on}", str(fail_on)))
+    py, counter = json.dumps(sys.executable), json.dumps(str(state / "runs"))
+    (tree / "plants.toml").write_text(
+        f'[[check]]\nname = "no-bad"\nrun = [{py}, "no_bad.py"]\n\n'
+        f'[[check]]\nname = "flaky"\nrun = [{py}, "flaky.py", {counter}]\n\n'
+        '[[plant]]\nlabel = "a bad line"\nfile = "target.txt"\nappend = "bad\\n"\n'
+        'expect = { check = "no-bad", says = "found bad" }\n\n'
+        '[[plant]]\nlabel = "the flag"\nfile = "flag.txt"\nappend = "set"\n'
+        'expect = { check = "flaky", says = "flag set" }\n'
+    )
+    return subprocess.run(
+        [sys.executable, str(RUNNER), str(tree / "plants.toml")], capture_output=True, text=True, timeout=60, check=False
+    )
+
+
+def test_clean_run_passes() -> None:
+    result = prove(fail_on=0)
+    assert result.returncode == 0, result.stderr
+    assert "caught  a bad line" in result.stdout and not result.stderr
+
+
+def test_unclean_tree_names_the_check_and_its_output() -> None:
+    result = prove(fail_on=3)
+    assert result.returncode == 1
+    assert "caught  a bad line" in result.stdout
+    assert "the tree did not come back clean after the plants: ['flaky']" in result.stderr
+    assert "--- flaky\nflaked on run 3" in result.stderr
+    assert "no-bad" not in result.stderr
+
+
 if __name__ == "__main__":
-    sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", __file__]))
+    for name, test in sorted(globals().items()):
+        if name.startswith("test_") and callable(test):
+            test()
+            print(f"caught  {name}")
