@@ -86,6 +86,13 @@ sh "$SB/gate-items.sh" --install <folder>
 If the repository has an older mirror, remove `tools/pm/`, its workflow and anything that runs its tests, in
 this same change.
 
+Then run the repository's own checks once, before the dry run, because a repository with strict rules may
+refuse the copied scripts:
+- If its serial-build config lists paths per review lane (`red.lanes`), every tracked file must fall in one.
+  Add `scripts/serial-build/*` to the tooling lane, or ask the user which lane it belongs in.
+- If it has rules about words or content (some refuse a word such as "owner"), they may refuse the scripts'
+  text. Report exactly what refuses and let the user decide the exemption; never loosen such a rule silently.
+
 ## 4. Dry run, then open the pull request
 
 From the repository root, for each project folder (`<folder>` is `.` for a project at the root):
