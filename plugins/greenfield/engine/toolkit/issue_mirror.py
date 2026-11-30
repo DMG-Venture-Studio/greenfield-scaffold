@@ -14,7 +14,10 @@ gone from the list is closed as not planned, or as completed when it was a quest
 list when it is answered. An open item a person closed is reopened. Nothing is ever read from an issue back
 into the repository. Standard library only.
 
-Usage: python issue_mirror.py items.jsonl [--project FOLDER] [--dry-run] [--max-new 50] [--max-close 10]
+Usage: python issue_mirror.py items.jsonl [--project FOLDER] [--dry-run] [--max-new 50] [--max-close 5]
+
+Exit 3, with nothing written: more unshipped items left the list than --max-close allows, which is what a
+ledger file gone missing looks like.
 
 --project is the folder, from the repository root, of one project among several in the repository. Its issues
 carry the label project:<folder>, and a run lists and closes only its own project's issues. With the variable
@@ -54,6 +57,9 @@ OLD_LABELS = frozenset({OLD_OWNED, "gate", "later", "in-flight", "open-question"
 OLD_PREFIX = "stage:"
 ISSUE_REF = re.compile(r"(?<![\w/&])#(\d+)\b")
 ADOPTED = "<!-- ledger-adopted -->"
+KEPT = "<!-- ledger-kept -->"
+OLD_FOOTER = re.compile(r"\n+---\n<sub>Mirrored from ")  # where the forerunner's own footer began
+OLD_STAGE_LINE = re.compile(r"\A\*\*Stage:\*\*[^\n]*\n+")  # the line it put above a gate's text
 LIMIT = 5000  # issues read in one listing; reaching it stops the run instead of mirroring from a partial view
 BODY_LIMIT = 60000  # GitHub refuses an issue body over 65,536 characters
 CUT = "\n\n(cut here: the full text is in the ledger)"
@@ -100,6 +106,7 @@ class Issue:
     url: str = ""
     kind: str = ""
     comments: tuple[str, ...] = ()
+    old: bool = False  # still in the forerunner's form: its marker, its labels, its text
 
 
 @dataclass(frozen=True)
@@ -183,7 +190,7 @@ def read_items(path: Path) -> list[Item]:
     return items
 
 
-def to_issue(row: dict, kind: str = "") -> Issue:
+def to_issue(row: dict, kind: str = "", *, old: bool = False) -> Issue:
     """One row of a gh listing as an Issue."""
     labels = frozenset(label["name"] for label in row.get("labels") or ())
     kinds = [label.removeprefix("kind:") for label in labels if label.startswith("kind:")]
@@ -198,6 +205,7 @@ def to_issue(row: dict, kind: str = "") -> Issue:
         url=row.get("url") or "",
         kind=kind or (kinds[0] if kinds else ""),
         comments=tuple(comment.get("body") or "" for comment in row.get("comments") or ()),
+        old=old,
     )
 
 
@@ -220,7 +228,7 @@ def old_issues(scope: Scope) -> dict[str, Issue]:
         mark = OLD_MARK.search(row.get("body") or "")
         if mark and mark.group(1) == scope.folder:
             kind = "gate" if mark.group(2) == "gate" else "question"
-            found[scope.marker_id(f"{kind}:{mark.group(3)}")] = to_issue(row, kind)
+            found[scope.marker_id(f"{kind}:{mark.group(3)}")] = to_issue(row, kind, old=True)
     return found
 
 
@@ -349,8 +357,20 @@ def content_edits(item: Item, issue: Issue, body: str, scope: Scope) -> tuple[li
     return edits, body if send_body else ""
 
 
+def keep_old_text(issue: Issue, body: str, out: Outbox) -> None:
+    """Before a forerunner's issue is rewritten, keep as a comment any text the new body does not carry."""
+    text = OLD_FOOTER.split(issue.body, maxsplit=1)[0]
+    text = OLD_STAGE_LINE.sub("", text, count=1).strip()
+    carried = " ".join(text.split()) in " ".join(body.split())
+    if issue.old and text and not carried and not any(KEPT in comment for comment in issue.comments):
+        note = f"This issue's text before the ledger's mirror took it over, kept here:\n\n{text}\n\n{KEPT}"
+        out.send("old text kept", "issue", "comment", str(issue.number), "--body-file", "-", stdin=note)
+
+
 def update(item: Item, issue: Issue, edits: list[str], stdin: str, *, out: Outbox) -> None:
     """Write whatever of one issue differs from its item, then open or close it to match."""
+    if stdin:
+        keep_old_text(issue, stdin, out)
     if edits:
         out.send("updated", "issue", "edit", str(issue.number), *edits, stdin=stdin)
     if item.state == SHIPPED and not issue.closed:
@@ -359,15 +379,49 @@ def update(item: Item, issue: Issue, edits: list[str], stdin: str, *, out: Outbo
         out.send("reopened", "issue", "reopen", str(issue.number), "--comment", REOPENED)
 
 
-def retire(current: set[str], issues: dict[str, Issue], limit: int, out: Outbox) -> int:
-    """Close open issues whose item is gone, up to the limit; return how many were left for a later run."""
+def gone_issues(current: set[str], issues: dict[str, Issue], limit: int) -> list[Issue]:
+    """The open issues whose item has left the list; with too many, the run stops having written nothing.
+
+    A ledger file that went missing or was cut in half looks like every item leaving at once. Closing dozens
+    of issues on that evidence is the mistake this refuses; a person who means it raises --max-close.
+    """
     gone = [issue for mid, issue in issues.items() if mid not in current and not issue.closed]
     gone.sort(key=lambda issue: issue.number)
-    for issue in gone[:limit]:
+    dropped = [issue for issue in gone if issue.kind not in ANSWERED_KINDS]
+    if len(dropped) > limit:
+        names = ", ".join(f"#{issue.number} {issue.title[:40]}" for issue in dropped[:12])
+        print(
+            f"refusing to close {len(dropped)} issues whose items left the list without shipping ({names}). "
+            f"Nothing was written. Check the ledger, or pass --max-close {len(dropped)} if that is intended.",
+            file=sys.stderr,
+        )
+        raise SystemExit(3)
+    return gone
+
+
+def retire(gone: list[Issue], out: Outbox) -> None:
+    """Close each issue whose item is gone: a question as answered, anything else as not planned."""
+    for issue in gone:
         answered = issue.kind in ANSWERED_KINDS
         reason, comment = ("completed", ANSWERED) if answered else ("not planned", RETIRED)
         out.send("retired", "issue", "close", str(issue.number), "--reason", reason, "--comment", comment)
-    return len(gone[limit:])
+
+
+def relabel_old(current: set[str], issues: dict[str, Issue], scope: Scope, out: Outbox) -> None:
+    """Give the forerunner's closed issues whose items are long gone this script's labels, once.
+
+    Nothing else of them changes: they are history. Without this they would answer only to labels nothing
+    uses any more, and a search by this script's label would miss them.
+    """
+    for mid, issue in sorted(issues.items(), key=lambda pair: pair[1].number):
+        if not issue.old or mid in current:  # closed before this run, or closed by it a moment ago
+            continue
+        wanted = {OWNED, f"kind:{issue.kind}"} | ({scope.label} if scope.folder else set())
+        stale = {label for label in issue.labels if label in OLD_LABELS or label.startswith(OLD_PREFIX)}
+        edits = ["--add-label", ",".join(sorted(wanted - issue.labels))] if wanted - issue.labels else []
+        edits += ["--remove-label", ",".join(sorted(stale))] if stale else []
+        if edits:
+            out.send("old issues relabelled", "issue", "edit", str(issue.number), *edits)
 
 
 @dataclass
@@ -447,7 +501,12 @@ def mirror(items: list[Item], scope: Scope, max_new: int, max_close: int, *, out
         x["name"] for x in json.loads(gh("label", "list", "--limit", "1000", "--json", "name") or "[]")
     }
     issues = list_issues(scope, repo_labels)
-    ensure_labels(set().union(*(labels_for(item, scope) for item in items)), repo_labels, out)
+    current = {scope.marker_id(item.key) for item in items}
+    gone = gone_issues(current, issues, max_close)  # before any write: too many leaving stops the run here
+    needed = set().union(*(labels_for(item, scope) for item in items)) | {
+        f"kind:{i.kind}" for i in issues.values()
+    }
+    ensure_labels(needed, repo_labels, out)
     base = link_base()
     bodies = {item.key: render_body(item, base, scope) for item in items}
     missing = [item for item in items if scope.marker_id(item.key) not in issues]
@@ -462,9 +521,10 @@ def mirror(items: list[Item], scope: Scope, max_new: int, max_close: int, *, out
         if issue:
             edits, stdin = content_edits(item, issue, bodies[item.key], scope)
             update(item, issue, edits + relation_edits(item, issue, numbers, scope), stdin, out=out)
-    left_open = retire({scope.marker_id(item.key) for item in items}, issues, max_close, out)
+    retire(gone, out)
+    relabel_old(current, issues, scope, out)
     set_board(items, issues, scope, out)
-    return out.counts | {"waiting for a later run": len(missing[max_new:]) + left_open}
+    return out.counts | {"waiting for a later run": len(missing[max_new:])}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -475,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="print each write instead of making it")
     ap.add_argument("--max-new", type=int, default=50, help="issues opened in one run, at most")
     ap.add_argument(
-        "--max-close", type=int, default=10, help="issues closed in one run because their item is gone"
+        "--max-close", type=int, default=5, help="unshipped items that may leave in one run; more stops it"
     )
     args = ap.parse_args(argv)
     items = read_items(args.items)

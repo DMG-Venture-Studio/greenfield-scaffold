@@ -190,14 +190,21 @@ def test_a_dry_run_writes_nothing() -> None:
     assert result.stderr.count("DRY gh issue create") == len(LEDGER)
 
 
-def test_the_caps_hold_back_what_is_over_them_for_a_later_run() -> None:
+def test_the_cap_on_new_issues_holds_the_rest_for_a_later_run() -> None:
     repo = Repo()
     first = repo.run(LEDGER, "--max-new", "2")
     assert json.loads(first.stdout)["waiting for a later run"] == 4 and len(repo.issues()) == 2
     repo.run(LEDGER)
     assert len(repo.issues()) == len(LEDGER)
-    emptied = repo.run(LEDGER[:1], "--max-close", "1")
-    assert json.loads(emptied.stdout)["waiting for a later run"] == 2  # the two shipped ones are already closed
+
+
+def test_too_many_items_leaving_at_once_stops_the_run_before_any_write() -> None:
+    repo = mirrored()
+    emptied = repo.run(LEDGER[:1], "--max-close", "2")  # three open gates would close: a ledger gone missing?
+    assert emptied.returncode == 3 and "refusing to close 3 issues" in emptied.stderr
+    assert repo.writes() == [] and not repo.issues()["export"]["closed"]
+    assert repo.run(LEDGER[:1], "--max-close", "3").returncode == 0  # a person who means it says so
+    assert repo.issues()["export"]["closed"]
 
 
 def test_the_engine_lists_every_label_the_mirror_puts_on_an_issue() -> None:
@@ -222,11 +229,12 @@ def test_each_project_in_a_repository_keeps_to_its_own_issues() -> None:
         assert repo.writes() == []  # neither project closes or rewrites the other's issues
 
 
-OLD = "\n\n---\n<sub>Mirrored from the ledger.</sub>\n<!-- pm: pipeline/{kind}/{slug} -->"
+OLD = "\n\n---\n<sub>Mirrored from `pipeline/docs/roadmap.md`.</sub>\n<!-- pm: pipeline/{kind}/{slug} -->"
 
 
-def old(kind: str, slug: str, title: str, labels: list[str], **more: object) -> dict:
-    return {"title": title, "body": f"Old text of {slug}." + OLD.format(kind=kind, slug=slug), "labels": labels, **more}
+def old(kind: str, slug: str, title: str, labels: list[str], text: str = "", **more: object) -> dict:
+    body = (text or f"Old text of {slug}.") + OLD.format(kind=kind, slug=slug)
+    return {"title": title, "body": body, "labels": labels, **more}
 
 
 def forerunners() -> Repo:
@@ -234,7 +242,13 @@ def forerunners() -> Repo:
     repo = Repo()
     repo.seed(
         old("gate", "fetch", "fetch: pull the county file", ["pm", "gate", "project:pipeline", "stage:run", "in-flight"]),
-        old("gate", "parse", "parse: read it", ["pm", "gate", "later", "project:pipeline", "stage:run", "help wanted"]),
+        old(
+            "gate",
+            "parse",
+            "parse: read it",
+            ["pm", "gate", "later", "project:pipeline", "stage:run", "help wanted"],
+            text="**Stage:** `run`, in its Later list.\n\nWhat parse  is.",  # the same words the ledger still holds
+        ),
         old("gate", "sign-in", "sign-in: I am signed in", ["pm", "gate", "project:pipeline"], closed=True, reason="COMPLETED"),
         old("gate", "dropped", "dropped: no longer wanted", ["pm", "gate", "project:pipeline", "stage:run"]),
         old("open", "which-county", "which-county: which one first?", ["pm", "open-question", "project:pipeline"]),
@@ -272,6 +286,14 @@ def test_a_forerunners_issues_are_taken_over_in_place_never_duplicated() -> None
     assert shipped["closed"] and shipped["title"] == "sign-in: I am signed in"  # a fuller title is not shortened
     assert dropped["closed"] and dropped["reason"] == "NOT_PLANNED"
     assert answered["closed"] and answered["reason"] == "COMPLETED"  # a question that left was answered
+    # Nothing a forerunner's issue said is lost: text the new body does not carry is kept as one comment,
+    # and text it does carry is not repeated.
+    assert "Old text of sign-in." in shipped["comments"][0] and "Old text of fetch." in fetch["comments"][0]
+    assert parse["comments"] == []
+    # Its closed leftovers answer to this script's labels from now on, and are otherwise as they were.
+    assert sorted(dropped["labels"]) == ["kind:gate", "ledger", "project:pipeline"]
+    assert sorted(answered["labels"]) == ["kind:question", "ledger", "project:pipeline"]
+    assert "Old text of dropped." in dropped["body"] and "<!-- pm: pipeline/gate/dropped -->" in dropped["body"]
     assert not asked["closed"] and "kind:question" in asked["labels"]
     assert other["labels"] == ["pm", "gate", "project:other"] and not other["closed"]  # another project's: untouched
     repo.run(NOW, "--project", "pipeline")

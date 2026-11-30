@@ -43,6 +43,7 @@ MANAGED_PREFIXES = ("kind:", "stage:", "project:")
 LABEL_COLOUR = "#0052cc"
 REV = re.compile(r"ledger rev ([0-9a-f]{12})")
 NAME_LIMIT = 255
+LISTED_FIELDS = "id,name,state,labels,parent,external_id,external_source,description_html"
 RETRIES = 5
 OK, TOO_MANY = 300, 429
 
@@ -227,7 +228,7 @@ def load(plane: Plane, folder: str, items: list[Item]) -> Project:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     project = Project(plane, folder, f"ledger:{repo}", f"{server}/{repo}")
-    rows = plane.listed("work-items/", external_source=project.source)
+    rows = plane.listed("work-items/", external_source=project.source, fields=LISTED_FIELDS)
     ours = [row for row in rows if row.get("external_source") == project.source]
     project.held = {
         r["external_id"]: r for r in ours if str(r.get("external_id", "")).startswith(project.prefix)
@@ -277,7 +278,8 @@ def sync_blockers(item: Item, row: dict, project: Project) -> None:
         return
     path = f"work-items/{row['id']}/relations/"
     held = project.plane.call("GET", path)
-    listed = (held.get("blocked_by") if isinstance(held, dict) else None) or []
+    held = held if isinstance(held, dict) else {}
+    listed = held.get("dependencies", held).get("blocked_by") or []  # Plane nests them; older replies did not
     now = {x["id"] if isinstance(x, dict) else x for x in listed}
     want = {project.ids[key] for key in item.depends_on if key in project.ids}
     if want - now:

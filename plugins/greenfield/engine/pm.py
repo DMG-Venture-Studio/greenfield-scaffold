@@ -144,11 +144,14 @@ def mirror_workflow() -> str:
 # It does nothing unless the repository variable {MIRROR_SWITCH} is "true" (set it in {MANIFEST} and apply).
 # It runs with the token GitHub gives the workflow. GitHub starts no workflow from that token's events, so the
 # issues this job writes can never set it, or any other workflow, running.
-# Optional: with the variable PM_PROJECT (<owner>/<number>) and the secret PM_PROJECT_TOKEN (a token that can write
-# that GitHub Project; the workflow's own token cannot), each issue's Status on the Project follows its item.
+# Optional: with the variable PM_PROJECT (<owner>/<number>) and the secret PM_PROJECT_TOKEN, each issue's Status on
+# that GitHub Project follows its item. The workflow's own token cannot reach a Project. The secret is a
+# fine-grained token with read and write access to the organisation's Projects and read access to Issues on this
+# repository; without the second, GitHub answers "resource not found" when an issue of a private repository is added.
 # Optional: with the secret PLANE_API_KEY and the variables PLANE_WORKSPACE (the workspace's slug) and PLANE_PROJECT
 # (the project's id), the same items are also mirrored into that Plane project. GitHub and Plane are never synced
 # with each other; each is a projection of the ledger. With any of the three unset, Plane is not called.
+# Run it by hand with "dry run" ticked to see every write it would make, to GitHub and to Plane, without making one.
 name: ledger-issues
 
 on:
@@ -163,6 +166,11 @@ on:
       - "tools/toolkit/plane_mirror.py"
       - ".github/workflows/ledger-issues.yml"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print every write instead of making it"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -205,10 +213,11 @@ jobs:
           GH_TOKEN: ${{{{ github.token }}}}
           PM_PROJECT: ${{{{ vars.PM_PROJECT }}}}
           PM_PROJECT_TOKEN: ${{{{ secrets.PM_PROJECT_TOKEN }}}}
+          DRY: ${{{{ inputs.dry_run && '--dry-run' || '' }}}}
         run: |
           for items in "$RUNNER_TEMP"/ledger/*.jsonl; do
             [ -f "$items" ] || continue
-            python3 tools/toolkit/issue_mirror.py "$items" --project "$(cat "${{items%.jsonl}}.project")"
+            python3 tools/toolkit/issue_mirror.py "$items" --project "$(cat "${{items%.jsonl}}.project")" $DRY
           done
       - name: Plane, when it is configured
         env:
@@ -216,10 +225,11 @@ jobs:
           PLANE_WORKSPACE: ${{{{ vars.PLANE_WORKSPACE }}}}
           PLANE_PROJECT: ${{{{ vars.PLANE_PROJECT }}}}
           PLANE_BASE_URL: ${{{{ vars.PLANE_BASE_URL || 'https://api.plane.so' }}}}
+          DRY: ${{{{ inputs.dry_run && '--dry-run' || '' }}}}
         run: |
           for items in "$RUNNER_TEMP"/ledger/*.jsonl; do
             [ -f "$items" ] || continue
-            python3 tools/toolkit/plane_mirror.py "$items" --project "$(cat "${{items%.jsonl}}.project")"
+            python3 tools/toolkit/plane_mirror.py "$items" --project "$(cat "${{items%.jsonl}}.project")" $DRY
           done
 """
 
