@@ -206,9 +206,15 @@ Plane's API, in the same workflow: a work item per item, found again by its exte
 parent and blockers. It needs the secret `PLANE_API_KEY` and the variables `PLANE_WORKSPACE` and
 `PLANE_PROJECT`; with any unset it makes no call. GitHub and Plane are never synced with each other.
 
+**Releases.** `.github/workflows/release.yml` publishes a GitHub release when a version tag (`v*`) is pushed,
+and never creates a tag itself. With serial-build 0.10.0 or later each project's `release-check.sh` is asked
+first whether the tagged commit is releasable (every shipped gate accepted, none in flight) and supplies the
+notes; anything but a yes stops the job before a release exists. A project without the script is not asked.
+
 **Not built yet.** Issue types and typed issue fields (unproven on the Team plan, so a gate's acceptance
 sentence stays in the body); re-ordering sub-issues after they are created (they are created in roadmap order);
-a release workflow.
+a rule on who may create a version tag; taking the package's version from the tag (it is still the literal
+`0.0.0`); deploying on a release, which belongs to each project's platform.
 
 Proven on 30 November 2026, against a stand-in for `gh` that keeps a repository's state and answers in the
 shapes the real `gh` 2.96 prints:

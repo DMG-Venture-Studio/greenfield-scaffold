@@ -70,6 +70,7 @@ def wanted_files(dest: Path, args: argparse.Namespace) -> dict[str, str]:
     """Every file this repository should hold, by path from its root."""
     out = {f"tools/toolkit/{name}": (TOOLKIT / name).read_text() for name in PIECES}
     out[pm.MIRROR_WORKFLOW] = pm.mirror_workflow()
+    out[pm.RELEASE_WORKFLOW] = pm.release_workflow()
     out |= pm.issue_forms()
     out[pm.MANIFEST] = manifest(dest, args.source, args.require_check, mirror_on=args.mirror_on, python=args.python)
     return out

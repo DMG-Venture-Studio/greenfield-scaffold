@@ -13,6 +13,7 @@ import json
 
 MANIFEST = ".github/provision.toml"
 MIRROR_WORKFLOW = ".github/workflows/ledger-issues.yml"
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
 EMITTER = "scripts/serial-build/gate-items.sh"  # serial-build copies it into each project folder
 RELEASE_CHECK = "scripts/serial-build/release-check.sh"
 MIRROR_SWITCH = "LEDGER_ISSUES"
@@ -231,6 +232,60 @@ jobs:
             [ -f "$items" ] || continue
             python3 tools/toolkit/plane_mirror.py "$items" --project "$(cat "${{items%.jsonl}}.project")" $DRY
           done
+"""
+
+
+def release_workflow() -> str:
+    """`.github/workflows/release.yml`: a pushed version tag becomes a GitHub release, if every project allows it."""
+    return f"""# Publishes a GitHub release when a version tag (v*) is pushed. It never creates a tag: a person decides a
+# release, and serial-build's release skill tags the commit on their yes. The release is not the tip of the
+# default branch but the newest commit where every shipped gate is accepted and none is in flight.
+# Each project folder holding .claude/serial-build.json is asked through its {RELEASE_CHECK}
+# (serial-build copies it in): it exits 0 and prints the notes when the tagged commit is releasable, and
+# anything else stops this job before a release exists. A project without the script is not asked.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the check reads the history since the previous version tag
+      - name: Ask each project whether the tagged commit is releasable
+        run: |
+          tag="$GITHUB_REF_NAME"
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$tag^" 2>/dev/null || echo none)
+          echo "release $tag, previous $previous"
+          : > "$RUNNER_TEMP/notes.md"
+          asked=0
+          for config in $(git ls-files '.claude/serial-build.json' '*/.claude/serial-build.json'); do
+            folder=$(dirname "$(dirname "$config")")
+            if [ ! -f "$folder/{RELEASE_CHECK}" ]; then
+              echo "no $folder/{RELEASE_CHECK}; $folder is not asked"
+              continue
+            fi
+            sh "$folder/{RELEASE_CHECK}" "$previous" --at "$tag" "$folder" >> "$RUNNER_TEMP/notes.md"
+            asked=$((asked + 1))
+          done
+          echo "projects asked: $asked"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{{{ github.token }}}}
+        run: |
+          if [ -s "$RUNNER_TEMP/notes.md" ]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi
 """
 
 

@@ -21,6 +21,7 @@ PIECES = {
     ".github/ISSUE_TEMPLATE/request.yml",
     ".github/provision.toml",
     ".github/workflows/ledger-issues.yml",
+    ".github/workflows/release.yml",
     "tools/toolkit/github_provision.py",
     "tools/toolkit/issue_mirror.py",
     "tools/toolkit/plane_mirror.py",

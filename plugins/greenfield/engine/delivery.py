@@ -144,6 +144,7 @@ def codeowners(p: Project) -> str:
 def files(p: Project) -> dict[str, str]:
     """Every GitHub-facing file, by path."""
     out = {".github/workflows/ci.yml": ci_workflow(p), MANIFEST: manifest(p)} | pm.issue_forms()
+    out[pm.RELEASE_WORKFLOW] = pm.release_workflow()
     if p.people:
         out[".github/CODEOWNERS"] = codeowners(p)
     if p.addons["serial_build"]:
