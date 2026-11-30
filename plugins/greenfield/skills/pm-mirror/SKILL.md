@@ -25,8 +25,11 @@ from Plane into the ledger: to change an item, change the ledger; to ask for som
 - **Never both mirrors.** A repository with an older mirror (`tools/pm/pm_mirror.py`) loses it in the same
   change that brings this one in. The new one takes over the old one's issues through their old marker.
 - **An existing repository changes through a branch and a pull request**, never a push to its default branch.
-- **A secret never passes through this conversation.** The user sets it themselves:
-  `! gh secret set PLANE_API_KEY`. Do not ask them to paste a key, and do not read one from a file.
+- **A secret never passes through this conversation.** Ask first where this repository keeps its secrets. If
+  it uses a secrets manager (Doppler, Infisical, 1Password), the key goes there and reaches GitHub Actions
+  through that manager's own sync to the repository's Actions secrets, so the workflow stays as it is. Only
+  when there is none does the user run `! gh secret set PLANE_API_KEY`. Either way the user types the value;
+  do not ask them to paste a key, do not read one from a file, and list a manager's secrets by name only.
 - **Tools, in this order:** a connected server for the service (the Plane connector, a GitHub connector),
   then `gh` and the service's API, then the browser for a screen that has no API. Say which one you used.
 - **Recurring spend needs the user.** Nothing here calls a model on a schedule. If a step would, stop and ask
@@ -133,7 +136,8 @@ per business** holding that business's projects. Find what exists before creatin
    teamspace if the business has none (teamspaces are a paid feature, switched on in the workspace's settings,
    and switching them on cannot be undone, so ask first).
 3. **The key.** A personal access token is made only in Plane's web screens (Profile settings, Personal access
-   tokens) and shown once. Ask the user to make one and run `! gh secret set PLANE_API_KEY` in the repository.
+   tokens) and shown once. Ask the user to make one and store it as `PLANE_API_KEY` where the repository keeps
+   its secrets (see the ground rules), so that it arrives as the Actions secret of that name.
    Offer to open that screen in the browser; never read the token off it.
 4. **Point the workflow at the project.** Add to `[variables]` in `.github/provision.toml`:
    `PLANE_WORKSPACE = "<the workspace's slug>"` and `PLANE_PROJECT = "<the project's id>"`, then apply with
