@@ -2,10 +2,11 @@
 
     python3 adopt.py --dest ~/Dev/some-repo [--check] [--source sentry]... [--require-check JOB] [--mirror-on]
 
-It writes the issue mirror and the script that applies the manifest (tools/toolkit/), the mirror's workflow,
-two issue forms, and .github/provision.toml. A manifest that is already there keeps everything it holds; only
-what is missing is added. Nothing else in the repository is touched, and it never talks to GitHub: applying
-the manifest is tools/toolkit/github_provision.py's job, on a machine where gh is signed in.
+It writes the two mirrors, the script that runs them and the script that applies the manifest (tools/toolkit/),
+the mirror's workflow, two issue forms, and .github/provision.toml. A manifest that is already there keeps
+everything it holds; only what is missing is added. Nothing else in the repository is touched, and it never
+talks to GitHub: applying the manifest is tools/toolkit/github_provision.py's job, on a machine where gh is
+signed in.
 
 --check writes nothing. --require-check adds the rule that the default branch takes only pull requests whose
 named CI job passed; without it no branch rule is added. --mirror-on sets the mirror's switch to "true" when
@@ -34,7 +35,7 @@ sys.path.insert(0, str(HERE))
 import pm  # noqa: E402
 
 TOOLKIT = HERE / "toolkit"
-PIECES = ("issue_mirror.py", "plane_mirror.py", "github_provision.py")
+PIECES = ("issue_mirror.py", "plane_mirror.py", "mirror_run.py", "github_provision.py")
 SKIPPED = {".git", "node_modules", ".venv", "worktrees", "__pycache__"}
 FORERUNNER = "tools/pm/pm_mirror.py"
 

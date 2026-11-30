@@ -24,6 +24,7 @@ PIECES = {
     ".github/workflows/release.yml",
     "tools/toolkit/github_provision.py",
     "tools/toolkit/issue_mirror.py",
+    "tools/toolkit/mirror_run.py",
     "tools/toolkit/plane_mirror.py",
 }
 
@@ -108,12 +109,14 @@ def test_the_manifest_it_writes_applies_with_the_script_it_installs() -> None:
     assert not github["rulesets"] and not github["environments"]  # nothing an existing repository did not ask for
 
 
-def test_the_workflow_mirrors_every_project_folder() -> None:
+def test_the_workflow_hands_every_project_folder_to_the_script_that_never_ends_red() -> None:
     repo = existing_repo()
     adopt(repo)
     workflow = (repo / ".github" / "workflows" / "ledger-issues.yml").read_text()
-    assert "git ls-files '.claude/serial-build.json' '*/.claude/serial-build.json'" in workflow
-    assert "issue_mirror.py" in workflow and "plane_mirror.py" in workflow and "vars.LEDGER_ISSUES == 'true'" in workflow
+    runner = (repo / "tools" / "toolkit" / "mirror_run.py").read_text()
+    assert 'run("git", "ls-files", CONFIG, f"*/{CONFIG}")' in runner  # every project folder, found by its config
+    assert "python3 tools/toolkit/mirror_run.py $DRY" in workflow and "vars.LEDGER_ISSUES == 'true'" in workflow
+    assert "continue-on-error: true" in workflow  # the mirror is a view: it never holds a deploy
 
 
 if __name__ == "__main__":

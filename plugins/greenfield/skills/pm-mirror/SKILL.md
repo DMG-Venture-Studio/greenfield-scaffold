@@ -128,7 +128,9 @@ must name `ledger`, the label every mirrored issue carries; when the repository 
 filter of `label:pm` to `label:pm,ledger` before the first run, so the board never goes empty.
 
 The first push to the default branch that touches the ledger runs the mirror. To run it at once, or to see a
-dry run in the workflow's own log: `gh workflow run ledger-issues.yml [-f dry_run=true]`.
+dry run in the workflow's own log: `gh workflow run ledger-issues.yml [-f dry_run=true]`. The workflow never
+ends red because of the mirror, so that no deploy waits on it: what went wrong is a warning on the run and one
+open issue labelled `mirror-attention`, which the next clean run closes. Check for that issue after a run.
 
 ## 6. Plane, only if the user wants it
 
@@ -150,7 +152,10 @@ per business** holding that business's projects. Find what exists before creatin
    `PLANE_WORKSPACE = "<the workspace's slug>"` and `PLANE_PROJECT = "<the project's id>"`, then apply with
    `github_provision.py`.
 5. **Dry run in the workflow**, where the key lives: `gh workflow run ledger-issues.yml -f dry_run=true`, and
-   read the "Plane" step's log. Then run it for real and confirm a second run reports no writes.
+   read the line that starts "Plane," in the mirror step's log. Then run it for real and confirm a second run
+   reports no writes. The run ends green even when Plane refuses something, so read the log and look for an
+   open issue labelled `mirror-attention`: a warning that an item's "text was refused" means hosted Plane's
+   firewall turned its text away and the work item links to the repository instead, which needs no action.
 6. **Only if asked:** connecting Plane's own GitHub integration, or its agent, is done in Plane's screens.
    They are separate from this mirror, and the mirror never needs them. Do not let Plane's integration also
    sync issues both ways for the same project: two writers would fight.
