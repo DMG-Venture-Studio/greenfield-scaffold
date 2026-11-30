@@ -216,14 +216,18 @@ def create(item: Item, body: str, out: Outbox) -> Issue | None:
 
 
 def relation_edits(item: Item, issue: Issue, numbers: dict[str, int]) -> list[str]:
-    """The gh flags that give an open item its parent and what blocks it; a shipped item's links are left."""
-    if item.state == SHIPPED:
-        return []
+    """The gh flags that give an item its parent and what blocks it.
+
+    A shipped item gains the parent its item names, and nothing of it is removed: no parent on a shipped
+    item means the ledger no longer knows it, not that it has none, and its blockers are history.
+    """
     edits = []
     ours = set(numbers.values())
     parent = numbers.get(marker_id(item.parent)) if item.parent else None
     if parent is not None and parent != issue.parent:
         edits += ["--parent", str(parent)]
+    if item.state == SHIPPED:
+        return edits
     if item.parent is None and issue.parent in ours:
         edits += ["--remove-parent"]
     wanted = {numbers[marker_id(key)] for key in item.depends_on if marker_id(key) in numbers}

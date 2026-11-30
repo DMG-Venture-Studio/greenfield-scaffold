@@ -37,6 +37,7 @@ def item(key: str, state: str, *, parent: str | None = None, depends_on: tuple[s
 LEDGER = [
     item("stage:最初の一歩", "active"),
     item("gate:sign-in", "shipped"),
+    item("gate:sign-up", "shipped", parent="stage:最初の一歩"),
     item("gate:add--entry", "active", parent="stage:最初の一歩"),
     item("gate:export", "ready", parent="stage:最初の一歩", depends_on=("gate:add--entry",)),
     item("gate:share", "planned", parent="stage:最初の一歩", depends_on=("gate:export", "gate:add--entry")),
@@ -105,8 +106,9 @@ def test_first_run_opens_one_issue_per_item_with_parents_and_blockers() -> None:
 
 def test_a_shipped_item_is_closed_as_completed_and_its_missing_parent_left_alone() -> None:
     repo = mirrored()
-    shipped = repo.issues()["sign-in"]
-    assert shipped["closed"] and shipped["reason"] == "COMPLETED"
+    shipped, with_stage = repo.issues()["sign-in"], repo.issues()["sign-up"]
+    assert shipped["closed"] and shipped["reason"] == "COMPLETED" and shipped["parent"] is None
+    assert with_stage["closed"] and with_stage["parent"] == repo.issues()["最初の一歩"]["number"]
     repo.edit("sign-in", parent=1)
     assert repo.run(LEDGER).returncode == 0
     assert repo.writes() == []  # parent null on a shipped gate means unknown, never "remove the parent"
@@ -174,11 +176,11 @@ def test_a_dry_run_writes_nothing() -> None:
 def test_the_caps_hold_back_what_is_over_them_for_a_later_run() -> None:
     repo = Repo()
     first = repo.run(LEDGER, "--max-new", "2")
-    assert json.loads(first.stdout)["waiting for a later run"] == 3 and len(repo.issues()) == 2
+    assert json.loads(first.stdout)["waiting for a later run"] == 4 and len(repo.issues()) == 2
     repo.run(LEDGER)
     assert len(repo.issues()) == len(LEDGER)
     emptied = repo.run(LEDGER[:1], "--max-close", "1")
-    assert json.loads(emptied.stdout)["waiting for a later run"] == 2  # sign-in is already closed
+    assert json.loads(emptied.stdout)["waiting for a later run"] == 2  # the two shipped ones are already closed
 
 
 def test_the_engine_lists_every_label_the_mirror_puts_on_an_issue() -> None:

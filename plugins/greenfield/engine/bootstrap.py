@@ -23,8 +23,11 @@ def _repo(p: Project) -> str:
         )
     elif remote == "to-create":
         lines.append(
-            f"- Create the remote and push: `gh repo create {org}/{name} --{p.repo['visibility']} --source . "
-            "--remote origin --push`. If `gh` is not signed in, stop and ask for `gh auth login`."
+            f"- Create the remote and push: `gh repo create {org}/{name} --{p.repo['visibility']}`, then "
+            f"`git push -u origin main`; if `git remote -v` does not list `origin`, first `git remote add origin "
+            f"https://github.com/{org}/{name}.git`. Do not pass `--source . --remote origin`: the scaffold has "
+            "already added `origin`, and gh then stops before pushing. If `gh` is not signed in, stop and ask for "
+            "`gh auth login`."
         )
     else:
         lines.append("- No remote was asked for. Do not create one.")

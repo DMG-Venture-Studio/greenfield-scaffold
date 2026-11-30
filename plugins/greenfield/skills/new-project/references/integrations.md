@@ -199,9 +199,29 @@ shapes the real `gh` 2.96 prints:
   12 writes on the first run, none on the second;
 - every fixture project still passes all its checks and catches every plant with the new files in.
 
-Not yet proven against GitHub itself: that GitHub accepts the rule as the script sends it, that a failing pull
-request is refused a merge, that a second mirror run writes nothing there, and that the workflow token can link
-a sub-issue and a blocker. The first session's step 7 is where the first two are shown.
+Proven on GitHub itself the same day, in a private repository of an organisation on the Team plan, scaffolded
+from the largest fixture with serial-build's documents rendered in:
+- the generated CI passed on its first run on GitHub's Linux runner, every step, with the Postgres container
+  and the front end's checks;
+- GitHub accepted the manifest as the script sends it (18 changes), `--check` then found no difference, and a
+  second apply changed nothing;
+- a direct push to `main` was refused ("Changes must be made through a pull request", "Required status check
+  check is expected"), even from the repository's administrator;
+- a pull request with a planted unused import ran `check` red in under a minute, with the other steps still
+  run, and `gh pr merge` was refused: "the base branch policy prohibits the merge";
+- a pull request whose `check` passed merged with no approving review, by its own author;
+- the mirror did nothing while its variable was unset (the job was skipped); once on, its first run opened
+  five issues with the workflow's own token, linked three gates under their stage, linked one blocker and
+  closed the shipped gate; a second run wrote nothing and no issue's update time moved;
+- the mirror's writes started no workflow: a probe workflow listening for issue events ran zero times for
+  them, and twice for one issue a person opened.
+
+The same run found two faults, both fixed: a shipped gate whose record names its stage was not linked under
+it, and the first-session prompt's `gh repo create --source . --remote origin --push` stops before pushing,
+because the engine has already added `origin`.
+
+Not proven: issue types and typed fields (not built), and what an organisation-level rule of the same name
+would do to the script's lookup.
 
 ## Kits (automatic, from the spec)
 
