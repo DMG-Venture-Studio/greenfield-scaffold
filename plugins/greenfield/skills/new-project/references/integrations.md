@@ -205,6 +205,10 @@ asked, and nothing of the scaffold's architecture checks.
 Plane's API, in the same workflow: a work item per item, found again by its external id, with state, labels,
 parent and blockers. It needs the secret `PLANE_API_KEY` and the variables `PLANE_WORKSPACE` and
 `PLANE_PROJECT`; with any unset it makes no call. GitHub and Plane are never synced with each other.
+Since 0.5.3 a ledger item whose text names a work item a person filed in that project by its identifier
+(`PROJ-12`) takes that work item over, as the GitHub mirror does for an issue named `#12`: the work item
+becomes the item's, and its text as filed is kept in a comment. Only an open work item that carries no
+external id is taken, so another integration's work items are never touched.
 
 **The mirror never holds a deploy, since 0.5.0.** Issues and work items are a view of the work, and a host
 that waits on a commit's checks before deploying (Railway does) would otherwise wait on that view. So the
