@@ -300,26 +300,63 @@ def test_a_forerunners_issues_are_taken_over_in_place_never_duplicated() -> None
     assert repo.writes() == []
 
 
-def test_a_queue_issue_an_item_mentions_becomes_that_items_issue() -> None:
+def test_a_queue_issue_an_items_filed_as_line_names_becomes_that_items_issue() -> None:
     repo = Repo()
     repo.seed(
         {"title": "Exports are slow", "body": "It takes a minute.", "labels": ["needs-triage", "customer"]},
         {"title": "An ordinary issue", "body": "Not in the queue.", "labels": ["bug"]},
+        {"title": "Sharing is slow", "body": "Also a minute.", "labels": ["needs-triage"]},
     )
     items = [
-        item("gate:fast-export", "ready", body="Make exports fast, as asked in #1."),
-        item("gate:tidy", "ready", body="Related to #2, which is not a request."),
+        item("gate:fast-export", "ready", body="Make exports fast.\n\nFiled as: #1\n\nSee also #3."),
+        item("gate:tidy", "ready", body="Asked for in #3, which is only a mention.\n  Filed as: #3"),
     ]
-    assert repo.run(items).returncode == 0
+    result = repo.run(items)
+    assert result.returncode == 0 and "warning:" not in result.stderr
     after = repo.by_number()
-    assert len(after) == 3 and after[3]["title"] == "tidy"  # only the second item needed a new issue
+    assert len(after) == 4 and after[4]["title"] == "tidy"  # a mention takes nothing over, nor an indented line
     taken = after[1]
     assert taken["title"] == "fast-export" and "<!-- ledger-item v1" in taken["body"]
     assert "It takes a minute." in taken["comments"][0] and len(taken["comments"]) == 1
     assert sorted(taken["labels"]) == ["customer", "kind:gate", "ledger", "state:ready"]
     assert after[2]["labels"] == ["bug"] and after[2]["body"] == "Not in the queue."
+    assert after[3]["title"] == "Sharing is slow" and after[3]["comments"] == []
     repo.run(items)
     assert repo.writes() == []
+
+
+def test_a_filed_as_line_naming_several_takes_the_first_issue_and_warns_about_the_rest() -> None:
+    repo = Repo()
+    repo.seed(
+        {"title": "Exports are slow", "body": "It takes a minute.", "labels": ["intake"]},
+        {"title": "Exports time out", "body": "The same thing.", "labels": ["intake"]},
+    )
+    items = [item("gate:fast-export", "ready", body="Make exports fast.\nFiled as: PROJ-7, #1, #2")]
+    result = repo.run(items)
+    assert result.returncode == 0, result.stderr
+    after = repo.by_number()
+    assert len(after) == 2 and after[1]["title"] == "fast-export"
+    assert after[2]["title"] == "Exports time out" and after[2]["comments"] == []  # named second: left as it was
+    (warning,) = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
+    assert "gate:fast-export" in warning and "also names #2; only the first, #1, is taken over" in warning
+    again = repo.run(items)
+    assert repo.writes() == [] and "warning:" not in again.stderr  # said once, when the issue was taken
+
+
+def test_a_filed_as_line_naming_an_issue_that_cannot_be_taken_says_why_and_opens_a_new_one() -> None:
+    repo = Repo()
+    repo.seed({"title": "An ordinary issue", "body": "Not in the queue.", "labels": ["bug"]})
+    items = [
+        item("gate:tidy", "ready", body="Filed as: #1"),
+        item("gate:gone", "ready", body="Filed as: #99"),
+    ]
+    result = repo.run(items)
+    assert result.returncode == 0, result.stderr
+    after = repo.by_number()
+    assert len(after) == 3 and after[1]["body"] == "Not in the queue." and after[1]["comments"] == []
+    said = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
+    assert len(said) == 2 and "names #1, which is not labelled intake or needs-triage" in said[0]
+    assert "names #99, which is not an issue in this repository" in said[1]
 
 
 def test_the_project_board_follows_the_items_only_with_its_own_token() -> None:
