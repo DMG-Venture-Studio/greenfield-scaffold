@@ -10,9 +10,12 @@ cancelled state, or its completed state when it was a question. Plane and GitHub
 other: both are projections of the same list. Nothing is read from Plane back into the repository. Standard
 library only.
 
-An item whose text names a work item a person filed in this project (PROJ-12) takes that work item over,
-where it would otherwise make a second one beside it. Only a work item that is open and that no mirror holds
-is taken, and its text as filed is kept in a comment, the one comment this script ever writes.
+An item whose text has a line of its own reading "Filed as: PROJ-12" takes over that work item, one a person
+filed in this project, where it would otherwise make a second one beside it. A PROJ-12 anywhere else in the
+text is a mention and takes nothing over. The line may name several, separated by commas, and GitHub issues
+among them (#41), which issue_mirror.py reads: this script takes the first work item of this project and warns
+about each other one, and about a first one it could not take. Only a work item that is open and that no
+mirror holds is taken, and its text as filed is kept in a comment, the one comment this script ever writes.
 
 A refusal of one work item does not stop the others. Hosted Plane sits behind a firewall that turns away a
 request whose text looks like an attack, and a ledger quotes shell commands and SQL. When the firewall, not
@@ -75,7 +78,8 @@ LEFT_OUT = "(One line is left out here: Plane's firewall refuses it. The reposit
 NO_ITEM = "00000000-0000-0000-0000-000000000000"
 PROBED = "firewall questions"  # counted like a write: requests spent finding the lines the firewall refuses
 PROBES_PER_ITEM, PROBES_PER_RUN = 20, 60
-NAMED = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]*)-(\d+)\b")  # a work item's identifier, such as PROJ-12
+FILED_AS = re.compile(r"^Filed as: (.+)$", re.MULTILINE)  # the line that names what an item was filed as
+NAMED = re.compile(r"([A-Z][A-Z0-9]*)-\d+")  # a work item's identifier, such as PROJ-12
 ADOPTED = "Taken over by the ledger's item"  # starts the comment that keeps a taken-over work item's own text
 
 
@@ -470,46 +474,64 @@ def write(item: Item, project: Project, ident: str, body: dict) -> dict:
     raise last
 
 
-def named(item: Item, project: Project) -> str:
-    """The first work item of this project an item's text names, as PROJ-12; "" when it names none."""
-    refs = NAMED.findall(item.body)
-    if not refs:
-        return ""
-    if project.identifier is None:
+def named(item: Item, project: Project) -> list[str]:
+    """The work items of this project an item's "Filed as: " line names, as PROJ-12, in order."""
+    refs = [ref.strip() for line in FILED_AS.findall(item.body) for ref in line.split(",")]
+    refs = [ref for ref in dict.fromkeys(refs) if NAMED.fullmatch(ref)]
+    if refs and project.identifier is None:
         about = project.plane.call("GET", "")
         project.identifier = str(about.get("identifier") or "") if isinstance(about, dict) else ""
-    return next((f"{name}-{number}" for name, number in refs if name == project.identifier), "")
+    return [ref for ref in refs if ref.rpartition("-")[0] == project.identifier]
 
 
-def adopt(item: Item, project: Project) -> dict | None:
-    """The work item a person filed that an item's text names, its own text kept in a comment; None if none.
+def filed(name: str, project: Project) -> tuple[dict | None, str]:
+    """The work item with this identifier when an item may take it over, or else why it may not.
 
-    Only a work item that is open and carries no external id is taken: one with an external id is another
-    mirror's, or this one's under another key. The comment is written before anything is changed and only
-    once, so the text as filed is never lost; if it cannot be written, the refusal is raised and nothing is
-    taken or created.
+    Only a work item that is open and carries no external id may be taken: one with an external id is
+    another mirror's, or this one's under another key.
     """
-    plane, name = project.plane, named(item, project)
-    if not name or name in project.taken:
-        return None
+    plane = project.plane
+    if name in project.taken:
+        return None, "another item took over in this run"
     try:
         found = plane.call("GET", f"/work-items/{name}/")
         ident = found.get("id", "") if isinstance(found, dict) else ""
         row = plane.call("GET", f"work-items/{ident}/?fields={LISTED_FIELDS}") if ident else {}
     except RefusedError as error:
-        if error.answered:  # Plane says there is no such work item in this project
-            return None
-        raise
+        if not error.answered:
+            raise
+        row = {}  # Plane says there is no such work item in this project
     if not isinstance(row, dict) or not row.get("id"):
+        return None, "is not a work item of this project"
+    if row.get("external_id") or row.get("external_source"):
+        return None, "is held by a mirror or an integration"
+    if row.get("state") in project.done:
+        return None, "is completed or cancelled"
+    return row, ""
+
+
+def adopt(item: Item, project: Project) -> dict | None:
+    """The work item an item's "Filed as: " line names, its own text kept in a comment; None when none.
+
+    Only the first work item the line names is taken. Each other one is warned about, and so is a first one
+    that could not be taken. The comment is written before anything is changed and only once, so the text as
+    filed is never lost; if it cannot be written, the refusal is raised and nothing is taken or created.
+    """
+    plane, said = project.plane, f'{project.prefix}{item.key}: its "Filed as:" line'
+    first, *others = named(item, project) or [""]
+    plane.warnings += [f"{said} also names {name}; only the first, {first}, is taken over" for name in others]
+    if not first:
         return None
-    if row.get("external_id") or row.get("external_source") or row.get("state") in project.done:
+    row, why = filed(first, project)
+    if row is None:
+        plane.warnings.append(f"{said} names {first}, which {why}, so the item gets a work item of its own")
         return None
     comments = plane.listed(f"work-items/{row['id']}/comments/")
     if not any(ADOPTED in (comment.get("comment_html") or "") for comment in comments):
-        filed = row.get("description_html") or "<p>(no text)</p>"
-        text = f"<p>{ADOPTED} <code>{html.escape(item.key)}</code>. As filed:</p>{filed}"
+        text = row.get("description_html") or "<p>(no text)</p>"
+        text = f"<p>{ADOPTED} <code>{html.escape(item.key)}</code>. As filed:</p>{text}"
         plane.send("adopted", "POST", f"work-items/{row['id']}/comments/", {"comment_html": text})
-    project.taken.add(name)
+    project.taken.add(first)
     return row
 
 

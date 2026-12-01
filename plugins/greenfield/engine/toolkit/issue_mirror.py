@@ -4,8 +4,11 @@ The items are JSON Lines, one object per line, in contract version 1: v, key, ki
 depends_on, fields, links, body. Whatever keeps the project's ledger prints them; this script knows nothing of
 the ledger's format. Each item becomes one issue, found again by a hidden comment in its body that holds a
 hash of the item's key. Issues this script owns carry the label "ledger", and it lists and touches no others,
-with one exception: an open issue labelled for the queue (intake or needs-triage) that an item's text mentions
-as #N becomes that item's issue, its original text kept as a comment.
+with one exception: an item whose text has a line of its own reading "Filed as: #N" takes over issue N when
+that issue is open and labelled for the queue (intake or needs-triage), its original text kept as a comment.
+A #N anywhere else in the text is a mention and takes nothing over. The line may name several, separated by
+commas, and work items in Plane among them (PROJ-12), which plane_mirror.py reads: this script takes the first
+#N and warns about each other one, and about a first one it could not take.
 
 It sets an issue's title, body, open or closed, its kind and state labels, its parent and what blocks it. It
 never touches an assignee, a milestone, a comment or any other label. It writes only what differs, so a second
@@ -55,7 +58,8 @@ OLD_MARK = re.compile(r"<!-- pm: ([a-z0-9][a-z0-9-]*)/(gate|open)/([a-z0-9][a-z0
 OLD_OWNED = "pm"
 OLD_LABELS = frozenset({OLD_OWNED, "gate", "later", "in-flight", "open-question"})
 OLD_PREFIX = "stage:"
-ISSUE_REF = re.compile(r"(?<![\w/&])#(\d+)\b")
+FILED_AS = re.compile(r"^Filed as: (.+)$", re.MULTILINE)  # the line that names what an item was filed as
+ISSUE_REF = re.compile(r"#(\d+)")
 ADOPTED = "<!-- ledger-adopted -->"
 KEPT = "<!-- ledger-kept -->"
 OLD_FOOTER = re.compile(r"\n+---\n<sub>Mirrored from ")  # where the forerunner's own footer began
@@ -293,18 +297,50 @@ def create(item: Item, body: str, scope: Scope, out: Outbox) -> Issue | None:
     return Issue(number=number, title=item.title, body=body, labels=frozenset(wanted), url=url.strip())
 
 
-def adopt(item: Item, taken: set[int], out: Outbox) -> Issue | None:
-    """The queue issue an item's text mentions, its own text kept as a comment; None when there is none."""
-    ref = ISSUE_REF.search(item.body)
-    if not ref or int(ref.group(1)) in taken:
-        return None
-    view = ["gh", "issue", "view", ref.group(1), "--json", FIELDS]
+def warn(text: str) -> None:
+    """Say on stderr what a person should know about and no write was refused for."""
+    print(f"warning: {text}", file=sys.stderr)
+
+
+def filed_as(body: str) -> list[int]:
+    """The issues an item's "Filed as: " line names, in order; a #N anywhere else is only a mention."""
+    refs = [ref.strip() for line in FILED_AS.findall(body) for ref in line.split(",")]
+    return list(dict.fromkeys(int(ref[1:]) for ref in refs if ISSUE_REF.fullmatch(ref)))
+
+
+def queued(number: int, taken: set[int]) -> tuple[Issue | None, str]:
+    """The issue with this number when an item may take it over, or else why it may not."""
+    if number in taken:
+        return None, "another item took over in this run"
+    view = ["gh", "issue", "view", str(number), "--json", FIELDS]
     done = subprocess.run(view, input="", capture_output=True, text=True, check=False)
     if done.returncode:  # a number that is a pull request, or no issue at all
-        return None
+        return None, "is not an issue in this repository"
     issue = to_issue(json.loads(done.stdout))
-    owned = MARK.search(issue.body) or OLD_MARK.search(issue.body)
-    if issue.closed or owned or not issue.labels & QUEUE_LABELS:
+    if issue.closed:
+        return None, "is closed"
+    if MARK.search(issue.body) or OLD_MARK.search(issue.body):
+        return None, "is already an item's issue"
+    if not issue.labels & QUEUE_LABELS:
+        return None, f"is not labelled {' or '.join(sorted(QUEUE_LABELS))}"
+    return issue, ""
+
+
+def adopt(item: Item, taken: set[int], out: Outbox) -> Issue | None:
+    """The queue issue an item's "Filed as: " line names, its own text kept as a comment; None when none.
+
+    Only the first issue the line names is taken. Each other one is warned about, and so is a first one that
+    could not be taken, so nothing the line names is passed over without a word.
+    """
+    first, *others = filed_as(item.body) or [0]
+    said = f'{item.key}: its "Filed as:" line'
+    for number in others:
+        warn(f"{said} also names #{number}; only the first, #{first}, is taken over")
+    if not first:
+        return None
+    issue, why = queued(first, taken)
+    if issue is None:
+        warn(f"{said} names #{first}, which {why}, so the item gets an issue of its own")
         return None
     if not any(ADOPTED in comment for comment in issue.comments):
         text = f"Taken over by the ledger's item `{item.key}`. As filed:\n\n{issue.body}\n\n{ADOPTED}"

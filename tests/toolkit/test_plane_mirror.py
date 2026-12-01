@@ -226,43 +226,77 @@ def naming(body: str, key: str = "gate:export") -> list[dict]:
     return [dict(i, body=body) if i["key"] == key else i for i in LEDGER]
 
 
-def test_an_item_that_names_a_hand_filed_work_item_takes_it_over_and_keeps_its_text_in_a_comment() -> None:
+def test_an_item_filed_as_a_hand_filed_work_item_takes_it_over_and_keeps_its_text_in_a_comment() -> None:
     plane = FakePlane()
     plane.labels.append({"id": "label-theirs", "name": "customer", "color": "#000000"})
     theirs = plane.filed("Exports are slow", "<p>As I filed it.</p>", labels=["label-theirs"])
-    result = run(plane, naming("Asked for in PROJ-1: make exports fast."), **CONFIGURED)
-    assert result.returncode == 0, result.stderr
+    result = run(plane, naming("Make exports fast.\n\nFiled as: PROJ-1"), **CONFIGURED)
+    assert result.returncode == 0 and "warning:" not in result.stderr, result.stderr
     assert len(plane.items) == len(LEDGER)  # no second work item was made beside the hand-filed one
     assert theirs["name"] == "export" and theirs["external_id"] == "./gate:export"
     assert theirs["external_source"] == "ledger:example/repo" and theirs["state"] == "state-started"
     assert "customer" in plane.names(theirs) and "kind:gate" in plane.names(theirs)
-    assert "make exports fast" in theirs["description_html"]
+    assert "Make exports fast" in theirs["description_html"]
     (comment,) = plane.comments[theirs["id"]]
     assert "Taken over by the ledger's item <code>gate:export</code>" in comment["comment_html"]
     assert "<p>As I filed it.</p>" in comment["comment_html"]
     said = json.loads(result.stdout)
     assert said["adopted"] == 1 and said["created"] == len(LEDGER) - 1
     assert plane.blocked_by[plane.by_name()["share"]["id"]] == [theirs["id"]]
-    again = run(plane, naming("Asked for in PROJ-1: make exports fast."), **CONFIGURED)
+    again = run(plane, naming("Make exports fast.\n\nFiled as: PROJ-1"), **CONFIGURED)
     assert again.returncode == 0 and plane.writes == [] and len(plane.comments[theirs["id"]]) == 1
 
 
-def test_a_named_work_item_that_is_done_or_another_mirrors_or_not_there_is_left_alone() -> None:
+def test_a_work_item_named_anywhere_but_on_a_filed_as_line_is_a_mention_and_is_left_alone() -> None:
+    plane = FakePlane()
+    theirs = plane.filed("Exports are slow", "<p>As I filed it.</p>")
+    for body in ("Asked for in PROJ-1.", "  Filed as: PROJ-1", "Filed as PROJ-1", "It was Filed as: PROJ-1"):
+        fresh = [dict(i, key=f"{i['key']}-{len(plane.items)}", body=body) for i in LEDGER if i["key"] == "gate:export"]
+        result = run(plane, fresh, **CONFIGURED)
+        assert result.returncode == 0 and "warning:" not in result.stderr, result.stderr
+        assert json.loads(result.stdout)["created"] == 1 and "adopted" not in json.loads(result.stdout)
+    assert theirs["name"] == "Exports are slow" and plane.comments == {}
+
+
+def test_a_filed_as_work_item_that_is_done_or_another_mirrors_or_not_there_is_left_alone_and_said() -> None:
     plane = FakePlane()
     done = plane.filed("Finished already", "<p>Done.</p>", state="state-completed")
     held = plane.filed("From GitHub", "<p>Synced.</p>", external_id="44", external_source="GITHUB")
-    for body in ("See PROJ-1.", "See PROJ-2.", "See PROJ-99.", "See OTHER-1."):
+    whys = {
+        "PROJ-1": "names PROJ-1, which is completed or cancelled",
+        "PROJ-2": "names PROJ-2, which is held by a mirror or an integration",
+        "PROJ-99": "names PROJ-99, which is not a work item of this project",
+        "OTHER-1": "",  # another project's identifier: not this mirror's to read
+    }
+    for name, why in whys.items():
+        body = f"Filed as: {name}"
         fresh = [dict(i, key=f"{i['key']}-{len(plane.items)}", body=body) for i in LEDGER if i["key"] == "gate:export"]
         result = run(plane, fresh, **CONFIGURED)
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)["created"] == 1 and "adopted" not in json.loads(result.stdout)
+        said = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
+        assert (len(said) == 1 and why in said[0]) if why else said == []
     assert done["name"] == "Finished already" and held["external_id"] == "44" and plane.comments == {}
+
+
+def test_a_filed_as_line_naming_several_takes_the_first_work_item_and_warns_about_the_rest() -> None:
+    plane = FakePlane()
+    first = plane.filed("Exports are slow", "<p>As I filed it.</p>")
+    second = plane.filed("Exports time out", "<p>The same thing.</p>")
+    result = run(plane, naming("Make exports fast.\nFiled as: #41, PROJ-1, PROJ-2"), **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    assert first["external_id"] == "./gate:export" and len(plane.items) == len(LEDGER) + 1
+    assert second["name"] == "Exports time out" and "external_id" not in second and second["id"] not in plane.comments
+    (warning,) = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
+    assert "./gate:export" in warning and "also names PROJ-2; only the first, PROJ-1, is taken over" in warning
+    again = run(plane, naming("Make exports fast.\nFiled as: #41, PROJ-1, PROJ-2"), **CONFIGURED)
+    assert plane.writes == [] and "warning:" not in again.stderr  # said once, when the work item was taken
 
 
 def test_two_items_naming_one_work_item_take_it_once() -> None:
     plane = FakePlane()
     theirs = plane.filed("Exports are slow", "<p>As I filed it.</p>")
-    both = [dict(i, body="From PROJ-1.") if i["kind"] == "gate" else i for i in LEDGER]
+    both = [dict(i, body="Filed as: PROJ-1") if i["kind"] == "gate" else i for i in LEDGER]
     result = run(plane, both, **CONFIGURED)
     assert result.returncode == 0, result.stderr
     assert theirs["external_id"] == "./gate:sign-in" and len(plane.items) == len(LEDGER) + 1 - 1
@@ -273,11 +307,11 @@ def test_a_take_over_that_plane_refuses_is_tried_again_and_the_comment_is_writte
     plane = FakePlane()
     theirs = plane.filed("Exports are slow", "<p>As I filed it.</p>")
     plane.unwanted = "export"
-    refused = run(plane, naming("From PROJ-1."), **CONFIGURED)
+    refused = run(plane, naming("Filed as: PROJ-1"), **CONFIGURED)
     assert refused.returncode == 4 and "./gate:export" in refused.stderr
     assert theirs["name"] == "Exports are slow" and len(plane.items) == len(LEDGER)  # not taken, and no second one made
     plane.unwanted = ""
-    healed = run(plane, naming("From PROJ-1."), **CONFIGURED)
+    healed = run(plane, naming("Filed as: PROJ-1"), **CONFIGURED)
     assert healed.returncode == 0, healed.stderr
     assert theirs["external_id"] == "./gate:export" and len(plane.comments[theirs["id"]]) == 1
 
