@@ -188,6 +188,16 @@ def test_first_run_makes_one_work_item_per_item_with_state_labels_parent_and_blo
     assert 'href="https://github.com/example/repo/blob/HEAD/docs/design.md"' in rows["launch"]["description_html"]
 
 
+def test_a_blocker_listed_after_the_item_it_blocks_is_set_in_the_same_run() -> None:
+    plane = FakePlane()
+    later = [i for i in LEDGER if i["key"] != "gate:export"] + [i for i in LEDGER if i["key"] == "gate:export"]
+    assert run(plane, later, **CONFIGURED).returncode == 0
+    rows = plane.by_name()
+    assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
+    run(plane, later, **CONFIGURED)
+    assert plane.writes == []
+
+
 def test_a_second_run_over_the_same_items_writes_nothing() -> None:
     plane = mirrored()
     result = run(plane, LEDGER, **CONFIGURED)
