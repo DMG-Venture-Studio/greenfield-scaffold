@@ -243,6 +243,8 @@ under "written escaped". The same is done for the comment that keeps a taken-ove
 writes harmless text in a form the firewall does not read; Plane may change that at any time, and the mirror
 then falls back to leaving lines out. The firewall handling lives in `tools/toolkit/plane_firewall.py`, which
 `plane_mirror.py` imports, so the two are copied together.
+Since 0.6.1 a read Plane does not answer (a timeout, a dropped connection) is asked again, twice at most,
+before the run reports it; a write that gets no answer is not sent again, because it may have gone through.
 
 **Releases.** `.github/workflows/release.yml` publishes a GitHub release when a version tag (`v*`) is pushed,
 and never creates a tag itself. With serial-build 0.10.0 or later each project's `release-check.sh` is asked

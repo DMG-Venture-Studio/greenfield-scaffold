@@ -41,6 +41,7 @@ class FakePlane:
         self.unwanted = ""  # a work item with this name is refused by Plane itself, in JSON
         self.turned_away = 0  # how many requests the firewall refused
         self.reads_escapes = False  # the firewall also sees through HTML character references, as it may one day
+        self.unanswered: dict[str, int] = {}  # by method: how many more requests get no answer at all
         self.odd_questions = False  # a change to a work item that does not exist gets a gateway's page, not Plane's 404
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -114,6 +115,10 @@ class FakePlane:
                 plane.calls += 1
                 if self.command != "GET":
                     plane.writes.append(f"{self.command} {url.path.split('/projects/proj-1/')[-1]}")
+                if plane.unanswered.get(self.command, 0) > 0:
+                    plane.unanswered[self.command] -= 1
+                    self.close_connection = True  # the connection ends with nothing sent, as a timeout looks
+                    return
                 if plane.odd_questions and "/work-items/0000" in url.path:
                     self.send_response(502)
                     self.send_header("Content-Type", "text/html")
@@ -506,6 +511,26 @@ def test_an_item_plane_refuses_is_named_and_the_others_are_still_written() -> No
     assert healed.returncode == 0 and plane.writes[0] == "POST work-items/"
     rows = plane.by_name()
     assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
+
+
+def test_a_read_plane_does_not_answer_is_asked_again_and_the_run_goes_through() -> None:
+    plane = FakePlane()
+    plane.unanswered = {"GET": 2}
+    result = run(plane, LEDGER, **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    assert len(plane.items) == len(LEDGER) and json.loads(result.stdout)["created"] == len(LEDGER)
+
+
+def test_a_read_never_answered_is_given_up_on_and_a_write_not_answered_is_not_sent_twice() -> None:
+    plane = FakePlane()
+    plane.unanswered = {"GET": 3}
+    result = run(plane, LEDGER, **CONFIGURED)
+    assert result.returncode == 4 and "reading the Plane project" in result.stderr
+    assert "could not be reached" in result.stderr and plane.calls == 3 and plane.items == {}
+    plane.unanswered = {"POST": 1}
+    result = run(plane, LEDGER[:1], **CONFIGURED)
+    assert result.returncode == 4 and "could not be reached" in result.stderr
+    assert plane.writes.count("POST labels/") == 1  # the write that got no answer was not repeated
 
 
 def test_a_project_that_cannot_be_read_is_reported_and_nothing_is_written() -> None:

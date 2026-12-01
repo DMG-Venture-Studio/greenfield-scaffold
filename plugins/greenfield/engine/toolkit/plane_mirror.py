@@ -24,7 +24,8 @@ Plane shows as the same characters: nothing is lost and nothing is said. Only if
 lines the firewall refuses found and left out, each with a notice in its place, and a warning names the item
 and the lines; and when no line can be blamed, the whole text is withheld and the work item says where to
 read it. plane_firewall.py, beside this file, holds all of that and explains it. Any other refusal is
-reported with what Plane said and the run goes on to the next item.
+reported with what Plane said and the run goes on to the next item. A read Plane does not answer in time is
+asked again before the run gives up on it.
 
 Usage: python plane_mirror.py items.jsonl [--project FOLDER] [--dry-run] [--max-new 50] [--max-close 10]
 
@@ -85,6 +86,7 @@ REV = re.compile(r"ledger rev ([0-9a-f]{12})")
 NAME_LIMIT = 255
 LISTED_FIELDS = "id,name,state,labels,parent,external_id,external_source,description_html"
 RETRIES = 5
+READ_TRIES = 3  # a read Plane does not answer is asked again; a write is not, since it may have gone through
 OK, TOO_MANY = 300, 429
 REFUSED = 4  # the exit code when Plane refused a write: the items were fine, the target was not
 # No work item has this id, so a change to it changes nothing.
@@ -140,12 +142,19 @@ class Plane:
             conn.close()
 
     def call(self, method: str, path: str, body: dict | None = None) -> dict | list:
-        """The reply to one request, waiting when Plane says to slow down; a refusal is raised."""
+        """The reply to one request, waiting when Plane says to slow down; a refusal is raised.
+
+        A read that gets no answer (a timeout, a dropped connection) is asked again, twice at most. A write
+        that gets none is not: it may have gone through, and the next run sees what Plane holds.
+        """
         what = f"{method} {path.partition('?')[0]}"
         for attempt in range(RETRIES):
             try:
                 status, text, wait, ray = self.ask(method, path, body)
             except (OSError, http.client.HTTPException) as error:
+                if method == "GET" and attempt < READ_TRIES - 1:
+                    time.sleep(2**attempt)
+                    continue
                 raise RefusedError(
                     what, 0, f"Plane could not be reached ({error!r})", front_door=False
                 ) from error
