@@ -4,11 +4,15 @@ The items are the same JSON Lines issue_mirror.py reads (contract version 1). Ea
 item, found again by its external id, which is the item's key under the project's folder. The external source
 names the repository, so one Plane project can hold several repositories' items and each run sees only its
 own. It sets a work item's name, description, state, its kind, stage and project labels, its parent and what
-blocks it. It never touches an assignee, a priority, a date, a comment or any other label. It writes only what
-differs, so a second run over the same items writes nothing. An item that is gone from the list moves to the
-project's cancelled state, or its completed state when it was a question. Plane and GitHub are never synced
-with each other: both are projections of the same list. Nothing is read from Plane back into the repository.
-Standard library only.
+blocks it. It never touches an assignee, a priority, a date or any other label. It writes only what differs,
+so a second run over the same items writes nothing. An item that is gone from the list moves to the project's
+cancelled state, or its completed state when it was a question. Plane and GitHub are never synced with each
+other: both are projections of the same list. Nothing is read from Plane back into the repository. Standard
+library only.
+
+An item whose text names a work item a person filed in this project (PROJ-12) takes that work item over,
+where it would otherwise make a second one beside it. Only a work item that is open and that no mirror holds
+is taken, and its text as filed is kept in a comment, the one comment this script ever writes.
 
 A refusal of one work item does not stop the others. Hosted Plane sits behind a firewall that turns away a
 request whose text looks like an attack, and a ledger quotes shell commands and SQL. When the firewall, not
@@ -71,6 +75,8 @@ LEFT_OUT = "(One line is left out here: Plane's firewall refuses it. The reposit
 NO_ITEM = "00000000-0000-0000-0000-000000000000"
 PROBED = "firewall questions"  # counted like a write: requests spent finding the lines the firewall refuses
 PROBES_PER_ITEM, PROBES_PER_RUN = 20, 60
+NAMED = re.compile(r"(?<![\w-])([A-Z][A-Z0-9]*)-(\d+)\b")  # a work item's identifier, such as PROJ-12
+ADOPTED = "Taken over by the ledger's item"  # starts the comment that keeps a taken-over work item's own text
 
 
 class RefusedError(Exception):
@@ -131,7 +137,10 @@ class Plane:
 
     def ask(self, method: str, path: str, body: dict | None) -> tuple[int, str, str, str]:
         """One request under the project's address: the reply's status, text, Retry-After and firewall id."""
-        url = urlsplit(f"{self.base}/api/v1/workspaces/{self.workspace}/projects/{self.project}/{path}")
+        home = (
+            f"{self.base}/api/v1/workspaces/{self.workspace}"  # a path that starts with / is the workspace's
+        )
+        url = urlsplit(f"{home}{path}" if path.startswith("/") else f"{home}/projects/{self.project}/{path}")
         secure = url.scheme == "https"
         target = url.path + (f"?{url.query}" if url.query else "")
         headers = {"X-API-Key": self.key, "Content-Type": "application/json"}
@@ -256,6 +265,9 @@ class Project:
     labels: dict[str, str] = field(default_factory=dict)
     held: dict[str, dict] = field(default_factory=dict)
     ids: dict[str, str] = field(default_factory=dict)
+    done: set[str] = field(default_factory=set)  # the ids of every completed or cancelled state
+    identifier: str | None = None  # what the project's work items are numbered under; read when first needed
+    taken: set[str] = field(default_factory=set)  # the work items taken over in this run
 
     @property
     def prefix(self) -> str:
@@ -352,10 +364,10 @@ def label_ids(plane: Plane, names: set[str]) -> dict[str, str]:
     return have
 
 
-def state_ids(plane: Plane) -> dict[str, str]:
+def state_ids(rows: list[dict]) -> dict[str, str]:
     """The project's state for each group: the first one Plane lists in it."""
     by_group: dict[str, str] = {}
-    for row in sorted(plane.listed("states/"), key=lambda row: row.get("sequence") or 0):
+    for row in sorted(rows, key=lambda row: row.get("sequence") or 0):
         by_group.setdefault(row["group"], row["id"])
     return by_group
 
@@ -371,7 +383,9 @@ def load(plane: Plane, folder: str, items: list[Item]) -> Project:
         r["external_id"]: r for r in ours if str(r.get("external_id", "")).startswith(project.prefix)
     }
     project.ids = {key.removeprefix(project.prefix): row["id"] for key, row in project.held.items()}
-    project.states = state_ids(plane)
+    states = plane.listed("states/")
+    project.states = state_ids(states)
+    project.done = {row["id"] for row in states if row["group"] in DONE_GROUPS}
     project.labels = label_ids(plane, set().union(*(wanted_labels(item, folder) for item in items)))
     return project
 
@@ -456,20 +470,65 @@ def write(item: Item, project: Project, ident: str, body: dict) -> dict:
     raise last
 
 
+def named(item: Item, project: Project) -> str:
+    """The first work item of this project an item's text names, as PROJ-12; "" when it names none."""
+    refs = NAMED.findall(item.body)
+    if not refs:
+        return ""
+    if project.identifier is None:
+        about = project.plane.call("GET", "")
+        project.identifier = str(about.get("identifier") or "") if isinstance(about, dict) else ""
+    return next((f"{name}-{number}" for name, number in refs if name == project.identifier), "")
+
+
+def adopt(item: Item, project: Project) -> dict | None:
+    """The work item a person filed that an item's text names, its own text kept in a comment; None if none.
+
+    Only a work item that is open and carries no external id is taken: one with an external id is another
+    mirror's, or this one's under another key. The comment is written before anything is changed and only
+    once, so the text as filed is never lost; if it cannot be written, the refusal is raised and nothing is
+    taken or created.
+    """
+    plane, name = project.plane, named(item, project)
+    if not name or name in project.taken:
+        return None
+    try:
+        found = plane.call("GET", f"/work-items/{name}/")
+        ident = found.get("id", "") if isinstance(found, dict) else ""
+        row = plane.call("GET", f"work-items/{ident}/?fields={LISTED_FIELDS}") if ident else {}
+    except RefusedError as error:
+        if error.answered:  # Plane says there is no such work item in this project
+            return None
+        raise
+    if not isinstance(row, dict) or not row.get("id"):
+        return None
+    if row.get("external_id") or row.get("external_source") or row.get("state") in project.done:
+        return None
+    comments = plane.listed(f"work-items/{row['id']}/comments/")
+    if not any(ADOPTED in (comment.get("comment_html") or "") for comment in comments):
+        filed = row.get("description_html") or "<p>(no text)</p>"
+        text = f"<p>{ADOPTED} <code>{html.escape(item.key)}</code>. As filed:</p>{filed}"
+        plane.send("adopted", "POST", f"work-items/{row['id']}/comments/", {"comment_html": text})
+    project.taken.add(name)
+    return row
+
+
 def apply(item: Item, project: Project, max_new: int) -> bool:
     """Create or update one item's work item; False when it must wait for a later run."""
     plane, want = project.plane, wanted(item, project)
-    row = project.held.get(project.prefix + item.key)
+    key = project.prefix + item.key
+    own = {"external_id": key, "external_source": project.source}
+    row = project.held.get(key)
+    took = row is None and (row := adopt(item, project)) is not None
     if row is None:
         if plane.counts.get("created", 0) >= max_new:
             return False
-        new = {key: value for key, value in want.items() if key != "rev" and value}
-        new |= {"external_id": project.prefix + item.key, "external_source": project.source}
-        row = write(item, project, "", new) or {"id": ""}
-        project.ids[item.key] = row.get("id", "")
-        project.held[project.prefix + item.key] = row
-    elif diff := changes(item, row, want, project.managed()):
+        new = {name: value for name, value in want.items() if name != "rev" and value}
+        row = write(item, project, "", new | own) or {"id": ""}
+    elif diff := changes(item, row, want, project.managed()) | (own if took else {}):
         write(item, project, row["id"], diff)
+    project.ids[item.key] = row.get("id", "")
+    project.held[key] = row
     return True
 
 
