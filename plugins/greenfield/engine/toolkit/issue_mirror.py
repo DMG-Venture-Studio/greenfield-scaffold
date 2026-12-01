@@ -8,7 +8,8 @@ with one exception: an item whose text has a line of its own reading "Filed as: 
 that issue is open and labelled for the queue (intake or needs-triage), its original text kept as a comment.
 A #N anywhere else in the text is a mention and takes nothing over. The line may name several, separated by
 commas, and work items in Plane among them (PROJ-12), which plane_mirror.py reads: this script takes the first
-#N and warns about each other one, and about a first one it could not take.
+#N and warns about each other one, about a first one it could not take, and about any name on the line that
+is neither form, which is what a typing slip looks like.
 
 It sets an issue's title, body, open or closed, its kind and state labels, its parent and what blocks it. It
 never touches an assignee, a milestone, a comment or any other label. It writes only what differs, so a second
@@ -60,6 +61,7 @@ OLD_LABELS = frozenset({OLD_OWNED, "gate", "later", "in-flight", "open-question"
 OLD_PREFIX = "stage:"
 FILED_AS = re.compile(r"^Filed as: (.+)$", re.MULTILINE)  # the line that names what an item was filed as
 ISSUE_REF = re.compile(r"#(\d+)")
+PLANE_REF = re.compile(r"[A-Z][A-Z0-9]*-\d+")  # a Plane work item, such as PROJ-12: plane_mirror.py's to read
 ADOPTED = "<!-- ledger-adopted -->"
 KEPT = "<!-- ledger-kept -->"
 OLD_FOOTER = re.compile(r"\n+---\n<sub>Mirrored from ")  # where the forerunner's own footer began
@@ -302,10 +304,14 @@ def warn(text: str) -> None:
     print(f"warning: {text}", file=sys.stderr)
 
 
-def filed_as(body: str) -> list[int]:
-    """The issues an item's "Filed as: " line names, in order; a #N anywhere else is only a mention."""
+def filed_as(body: str) -> tuple[list[int], list[str]]:
+    """The issues an item's "Filed as: " line names, in order, and the names on it that neither mirror reads.
+
+    A #N anywhere else in the text is only a mention.
+    """
     refs = [ref.strip() for line in FILED_AS.findall(body) for ref in line.split(",")]
-    return list(dict.fromkeys(int(ref[1:]) for ref in refs if ISSUE_REF.fullmatch(ref)))
+    issues = list(dict.fromkeys(int(ref[1:]) for ref in refs if ISSUE_REF.fullmatch(ref)))
+    return issues, [ref for ref in refs if ref and not (ISSUE_REF.fullmatch(ref) or PLANE_REF.fullmatch(ref))]
 
 
 def queued(number: int, taken: set[int]) -> tuple[Issue | None, str]:
@@ -329,11 +335,15 @@ def queued(number: int, taken: set[int]) -> tuple[Issue | None, str]:
 def adopt(item: Item, taken: set[int], out: Outbox) -> Issue | None:
     """The queue issue an item's "Filed as: " line names, its own text kept as a comment; None when none.
 
-    Only the first issue the line names is taken. Each other one is warned about, and so is a first one that
-    could not be taken, so nothing the line names is passed over without a word.
+    Only the first issue the line names is taken. Each other one is warned about, and so are a first one
+    that could not be taken and a name neither mirror can read, so nothing on the line is passed over without
+    a word.
     """
-    first, *others = filed_as(item.body) or [0]
+    numbers, unread = filed_as(item.body)
+    first, *others = numbers or [0]
     said = f'{item.key}: its "Filed as:" line'
+    for name in unread:
+        warn(f"{said} has {name!r}, which is neither #<n> nor a Plane work item such as PROJ-12: not read")
     for number in others:
         warn(f"{said} also names #{number}; only the first, #{first}, is taken over")
     if not first:

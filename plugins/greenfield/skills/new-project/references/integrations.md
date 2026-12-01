@@ -218,7 +218,8 @@ repository, `PROJ-N` for a work item in the mirrored Plane project. `Filed as: #
 one of each. Each mirror reads only its own kind and takes the first; any further one of its kind, and a
 first one it could not take (closed, already an item's, not in the queue, held by another integration), is
 named in a warning on the run, and the item then gets an issue or work item of its own. An item with no such
-line always gets its own.
+line always gets its own. Since 0.5.5 a name on the line that is neither form (`PROJ 12`, `#41 (intake)`) is
+named in a warning too, by the GitHub mirror, and the rest of the line is still read.
 
 **The mirror never holds a deploy, since 0.5.0.** Issues and work items are a view of the work, and a host
 that waits on a commit's checks before deploying (Railway does) would otherwise wait on that view. So the
