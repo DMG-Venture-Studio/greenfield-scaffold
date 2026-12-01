@@ -10,6 +10,7 @@ not been checked against Plane itself: that needs a key, and is the live proof's
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import subprocess
@@ -39,6 +40,7 @@ class FakePlane:
         self.page_status = 403  # the status that page comes with; a gateway that is down answers 502 the same way
         self.unwanted = ""  # a work item with this name is refused by Plane itself, in JSON
         self.turned_away = 0  # how many requests the firewall refused
+        self.reads_escapes = False  # the firewall also sees through HTML character references, as it may one day
         self.odd_questions = False  # a change to a work item that does not exist gets a gateway's page, not Plane's 404
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -118,7 +120,8 @@ class FakePlane:
                     self.end_headers()
                     self.wfile.write(b"<html><head><title>Bad gateway</title></head></html>")
                     return
-                if plane.firewall and plane.firewall in json.dumps(body):
+                sent = json.dumps(body)
+                if plane.firewall and plane.firewall in (html.unescape(sent) if plane.reads_escapes else sent):
                     plane.turned_away += 1
                     self.send_response(plane.page_status)
                     self.send_header("Content-Type", "text/html")
@@ -380,15 +383,60 @@ def quoting(body: str) -> list[dict]:
     return [dict(i, body=body) if i["key"] == "gate:export" else i for i in LEDGER]
 
 
-def test_only_the_lines_the_firewall_refuses_are_left_out_and_the_run_goes_on() -> None:
+def test_text_the_firewall_refuses_is_written_escaped_and_nothing_is_left_out() -> None:
     plane = FakePlane()
     plane.firewall = "curl -s"
+    result = run(plane, quoting(QUOTING), **CONFIGURED)
+    assert result.returncode == 0 and "warning:" not in result.stderr, result.stderr
+    stored = plane.by_name()["export"]["description_html"]
+    assert "curl -s" not in stored and "(ledger rev " in stored  # the line that finds it again is not escaped
+    shown = html.unescape(stored)  # what Plane's editor shows
+    assert "curl -s" in shown and "left out" not in shown and "And by reading the page." in shown
+    assert "<code>" in stored and "<br>" in stored  # the tags are kept as tags
+    said = json.loads(result.stdout)
+    assert said["written escaped"] == 1 and "firewall questions" not in said and "text withheld" not in said
+    assert plane.turned_away == 1  # the first try only: no question was put to the firewall
+    again = run(plane, quoting(QUOTING), **CONFIGURED)
+    assert again.returncode == 0 and plane.writes == [] and again.stderr == ""  # Plane's copy is current
+
+
+def test_a_work_item_still_showing_an_old_left_out_notice_is_written_again_once() -> None:
+    plane = FakePlane()
+    plane.firewall = "curl -s"
+    assert run(plane, quoting(QUOTING), **CONFIGURED).returncode == 0
+    row = plane.by_name()["export"]
+    footer = row["description_html"][row["description_html"].index("<p><em>Mirrored") :]
+    row["description_html"] = "<p>What it is.<br>(One line is left out here: Plane's firewall refuses it.)</p>" + footer
+    result = run(plane, quoting(QUOTING), **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    assert "curl -s" in html.unescape(row["description_html"]) and json.loads(result.stdout)["written escaped"] == 1
+    again = run(plane, quoting(QUOTING), **CONFIGURED)
+    assert again.returncode == 0 and plane.writes == []
+
+
+def test_a_take_over_whose_filed_text_the_firewall_refuses_keeps_it_in_an_escaped_comment() -> None:
+    plane = FakePlane()
+    plane.firewall = "curl -s"
+    theirs = plane.filed("Exports are slow", "<p>Run <code>curl -s example.com</code> &amp; wait.</p>")
+    result = run(plane, naming("Make exports fast.\n\nFiled as: PROJ-1"), **CONFIGURED)
+    assert result.returncode == 0 and "warning:" not in result.stderr, result.stderr
+    assert theirs["external_id"] == "./gate:export" and len(plane.items) == len(LEDGER)
+    (comment,) = plane.comments[theirs["id"]]
+    assert "curl -s" not in comment["comment_html"] and "Taken over by the ledger's item" in comment["comment_html"]
+    assert "<p>Run <code>curl -s example.com</code> & wait.</p>" in html.unescape(comment["comment_html"])
+    said = json.loads(result.stdout)
+    assert said["adopted"] == 1 and said["written escaped"] == 1
+
+
+def test_only_the_lines_the_firewall_refuses_are_left_out_and_the_run_goes_on() -> None:
+    plane = FakePlane()
+    plane.firewall, plane.reads_escapes = "curl -s", True
     result = run(plane, quoting(QUOTING), **CONFIGURED)
     assert result.returncode == 0, result.stderr
     rows = plane.by_name()
     assert sorted(rows) == sorted(i["title"] for i in LEDGER)  # the item after the refused one was still written
     text = rows["export"]["description_html"]
-    assert "What it is.<br>(One line is left out here" in text and "<br>And by reading the page.</p>" in text
+    assert "What it is.<br>(A line is left out here" in text and "<br>And by reading the page.</p>" in text
     assert "<p>Why it matters.</p>" in text and "curl" not in text and "ledger rev " in text
     assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
     warning = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
@@ -397,14 +445,14 @@ def test_only_the_lines_the_firewall_refuses_are_left_out_and_the_run_goes_on() 
     said = json.loads(result.stdout)
     assert said["shown with lines left out"] == 1 and "text withheld" not in said
     assert said["firewall questions"] == plane.writes.count(f"PATCH work-items/{'0' * 8}-0000-0000-0000-{'0' * 12}/")
-    assert plane.turned_away <= 4  # the first try, and the halves that held the line
+    assert plane.turned_away <= 6  # the first try, the two escaped tries, and the halves that held the line
     again = run(plane, quoting(QUOTING), **CONFIGURED)
     assert again.returncode == 0 and plane.writes == [] and again.stderr == ""  # not tried again until the text changes
 
 
 def test_a_text_with_more_refused_lines_than_it_may_ask_about_is_withheld_whole() -> None:
     plane = FakePlane()
-    plane.firewall = "curl -s"
+    plane.firewall, plane.reads_escapes = "curl -s", True
     result = run(plane, quoting("\n".join(f"Step {n}: `curl -s example.com/{n}`" for n in range(40))), **CONFIGURED)
     assert result.returncode == 0, result.stderr
     text = plane.by_name()["export"]["description_html"]
@@ -417,7 +465,7 @@ def test_a_text_with_more_refused_lines_than_it_may_ask_about_is_withheld_whole(
 
 def test_questions_to_the_firewall_stop_at_the_runs_limit() -> None:
     plane = FakePlane()
-    plane.firewall = "curl -s"
+    plane.firewall, plane.reads_escapes = "curl -s", True
     many = "\n".join(f"Step {n}: `curl -s example.com/{n}`" for n in range(40))
     result = run(plane, [dict(i, body=many) for i in LEDGER], **CONFIGURED)
     assert result.returncode == 0, result.stderr
@@ -427,7 +475,7 @@ def test_questions_to_the_firewall_stop_at_the_runs_limit() -> None:
 
 def test_a_question_the_firewall_answers_oddly_withholds_the_text() -> None:
     plane = FakePlane()
-    plane.firewall = "curl -s"
+    plane.firewall, plane.reads_escapes = "curl -s", True
     plane.odd_questions = True
     result = run(plane, quoting(QUOTING), **CONFIGURED)
     assert result.returncode == 0, result.stderr

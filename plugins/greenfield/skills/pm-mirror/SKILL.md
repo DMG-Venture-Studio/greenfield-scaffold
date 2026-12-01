@@ -154,10 +154,12 @@ per business** holding that business's projects. Find what exists before creatin
 5. **Dry run in the workflow**, where the key lives: `gh workflow run ledger-issues.yml -f dry_run=true`, and
    read the line that starts "Plane," in the mirror step's log. Then run it for real and confirm a second run
    reports no writes. The run ends green even when Plane refuses something, so read the log and look for an
-   open issue labelled `mirror-attention`: a warning that an item's "text was refused" means hosted Plane's
-   firewall turned some of its text away. The work item shows the rest and marks each line left out (or, when
-   the lines could not be found, links to the repository instead). Neither needs action; to show the line in
-   Plane too, reword it in the ledger.
+   open issue labelled `mirror-attention`. "written escaped" in the summary means hosted Plane's firewall
+   turned an item's text away and the mirror sent it again in a form the firewall lets through: the work
+   item shows the whole text and nothing needs doing. A warning that an item's "text was refused" means that
+   did not help either: the work item shows the rest and marks each line left out (or, when the lines could
+   not be found, links to the repository instead). Neither needs action; to show the line in Plane too,
+   reword it in the ledger.
 6. **Only if asked:** connecting Plane's own GitHub integration, or its agent, is done in Plane's screens.
    They are separate from this mirror, and the mirror never needs them. Do not let Plane's integration also
    sync issues both ways for the same project: two writers would fight.

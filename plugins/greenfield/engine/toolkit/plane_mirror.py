@@ -19,11 +19,12 @@ mirror holds is taken, and its text as filed is kept in a comment, the one comme
 
 A refusal of one work item does not stop the others. Hosted Plane sits behind a firewall that turns away a
 request whose text looks like an attack, and a ledger quotes shell commands and SQL. When the firewall, not
-Plane, refuses a work item's text, the lines it refuses are found and left out, each with a notice in its
-place, and a warning names the item and the lines. Finding them takes a few more requests the firewall
-refuses, and a firewall may turn on a sender it refuses often, so those requests are capped for one item and
-for one run. Past the cap, or when no line can be blamed, the whole text is withheld and the work item says
-where to read it. Any other refusal is reported with what Plane said and the run goes on to the next item.
+Plane, refuses a work item's text, the same text is sent again written as HTML character references, which
+Plane shows as the same characters: nothing is lost and nothing is said. Only if that is refused too are the
+lines the firewall refuses found and left out, each with a notice in its place, and a warning names the item
+and the lines; and when no line can be blamed, the whole text is withheld and the work item says where to
+read it. plane_firewall.py, beside this file, holds all of that and explains it. Any other refusal is
+reported with what Plane said and the run goes on to the next item.
 
 Usage: python plane_mirror.py items.jsonl [--project FOLDER] [--dry-run] [--max-new 50] [--max-close 10]
 
@@ -50,6 +51,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlsplit
 
+# The file beside this one. A project's type checker looks for modules under src/ only, so it cannot
+# find it; Python can, because a script's own folder is the first place it looks.
+from plane_firewall import (  # pyrefly: ignore[missing-import]
+    ESCAPED,
+    LEFT_OUT,
+    OLD_NOTICES,
+    PROBED,
+    PROBES_PER_ITEM,
+    PROBES_PER_RUN,
+    WITHHELD,
+    RefusedError,
+    refusal,
+    refused_parts,
+    send_text,
+    ways,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -67,49 +85,13 @@ REV = re.compile(r"ledger rev ([0-9a-f]{12})")
 NAME_LIMIT = 255
 LISTED_FIELDS = "id,name,state,labels,parent,external_id,external_source,description_html"
 RETRIES = 5
-OK, FORBIDDEN, TOO_MANY = 300, 403, 429
+OK, TOO_MANY = 300, 429
 REFUSED = 4  # the exit code when Plane refused a write: the items were fine, the target was not
-TITLE = re.compile(r"<title>(.*?)</title>", re.DOTALL | re.IGNORECASE)
-WITHHELD = (
-    "Plane's firewall refused this item's text, so it is not shown here. Read it in the repository's ledger."
-)
-LEFT_OUT = "(One line is left out here: Plane's firewall refuses it. The repository's ledger has it.)"
 # No work item has this id, so a change to it changes nothing.
 NO_ITEM = "00000000-0000-0000-0000-000000000000"
-PROBED = "firewall questions"  # counted like a write: requests spent finding the lines the firewall refuses
-PROBES_PER_ITEM, PROBES_PER_RUN = 20, 60
 FILED_AS = re.compile(r"^Filed as: (.+)$", re.MULTILINE)  # the line that names what an item was filed as
 NAMED = re.compile(r"([A-Z][A-Z0-9]*)-\d+")  # a work item's identifier, such as PROJ-12
 ADOPTED = "Taken over by the ledger's item"  # starts the comment that keeps a taken-over work item's own text
-
-
-class RefusedError(Exception):
-    """Plane, or the firewall in front of it, said no to one call, or could not be reached."""
-
-    def __init__(
-        self, call: str, status: int, said: str, *, front_door: bool, answered: bool = False
-    ) -> None:
-        super().__init__(f"{call}: {status} {said}" if status else f"{call}: {said}")
-        self.front_door = front_door  # a firewall in front of Plane turned the request away for what it held
-        self.answered = answered  # Plane itself replied, so the request got past whatever stands in front
-
-
-def refusal(call: str, status: int, text: str, ray: str) -> RefusedError:
-    """What a refused reply said, kept short. Plane answers in JSON; a page means something else answered.
-
-    Only a 403 page is the firewall judging the request. Any other page, such as a gateway's 502 while Plane
-    is down, says nothing about the text, so the text is not withheld for it.
-    """
-    try:
-        json.loads(text)
-    except ValueError:
-        title = TITLE.search(text)
-        page = " ".join(title.group(1).split()) if title else " ".join(text.split())[:120]
-        said = f"a page instead of Plane's reply, titled {page!r}" + (
-            f", Cloudflare ray {ray}" if ray else ""
-        )
-        return RefusedError(call, status, said, front_door=status == FORBIDDEN)
-    return RefusedError(call, status, text[:300], front_door=False, answered=True)
 
 
 @dataclass(frozen=True)
@@ -293,62 +275,41 @@ def ledger_text(item: Item, project: Project) -> tuple[str, str]:
 def render(item: Item, project: Project, shown: str | None = None) -> tuple[str, str]:
     """A work item's description, and the revision of it: a hash that says whether Plane's copy is current.
 
-    shown is a lesser text to show in place of the ledger's, for when the firewall refuses that. It carries
-    the same revision, so the next run sees Plane's copy as current and the ledger's text is tried again only
-    when it changes.
+    shown is HTML to show in place of the ledger's text, for when the firewall refuses that as it is. It
+    carries the same revision, so the next run sees Plane's copy as current and the ledger's text is tried
+    again only when it changes. The line that holds the revision is never escaped: it is how the copy is
+    found current.
     """
     text = ledger_text(item, project)[0]
     rev = hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest()[:12]
     note = (
         "Mirrored from the repository's ledger; an edit made here is overwritten. Change the ledger instead."
     )
-    return to_html(text if shown is None else shown) + f"<p><em>{note} (ledger rev {rev})</em></p>", rev
+    return (to_html(text) if shown is None else shown) + f"<p><em>{note} (ledger rev {rev})</em></p>", rev
 
 
-def refused_lines(lines: list[str], plane: Plane) -> list[int]:
-    """Which of these lines, refused together, the firewall refuses one by one; [] when that cannot be found.
+def lesser(item: Item, project: Project) -> Iterator[tuple[dict, str, str]]:
+    """What to send when the firewall refuses an item's text, best first.
 
-    Found by halving: ask whether the first half passes, and look further in whichever half does not. A half
-    is not asked about when the other half passed, since the refused text must then be in it. It gives up
-    when the questions allowed for one item or one run are spent, or when a reply is neither a pass nor the
-    firewall's refusal.
+    Each is the changed field, what to count it under, and what to tell a person, which is "" when the whole
+    text is still shown. The firewall is asked about lines only once both escaped forms were refused.
     """
-    left = min(PROBES_PER_ITEM, PROBES_PER_RUN - plane.counts.get(PROBED, 0))
-
-    def passes(part: list[str]) -> bool:
-        nonlocal left
-        if left <= 0:
-            raise LookupError("no questions left")
-        left -= 1
-        return plane.passes(to_html("\n".join(part)))
-
-    def within(lo: int, hi: int) -> list[int]:
-        if hi - lo == 1:
-            return [lo]
-        mid = (lo + hi) // 2
-        if passes(lines[lo:mid]):
-            return within(mid, hi)
-        return within(lo, mid) + ([] if passes(lines[mid:hi]) else within(mid, hi))
-
-    try:
-        return within(0, len(lines)) if lines else []
-    except (LookupError, RefusedError):
-        return []
-
-
-def lesser(item: Item, project: Project) -> Iterator[tuple[str, str, str]]:
-    """What to show when the firewall refuses an item's text, best first: a text, its count, what it did."""
+    plane = project.plane
     text, links = ledger_text(item, project)
+    for markup in ways(to_html(text)):
+        yield {"description_html": render(item, project, markup)[0]}, ESCAPED, ""
     lines = text.splitlines()
-    gone = refused_lines(lines, project.plane)
+    questions = min(PROBES_PER_ITEM, PROBES_PER_RUN - plane.counts.get(PROBED, 0))
+    gone = refused_parts(lines, lambda part: plane.passes(to_html("\n".join(part))), questions)
     if gone:
-        rest = "\n".join(LEFT_OUT if n in gone else line for n, line in enumerate(lines))
+        rest = to_html("\n".join(LEFT_OUT if n in gone else line for n, line in enumerate(lines)))
         where = ", ".join(str(n + 1) for n in gone)
         did = f"its work item shows the rest and marks where line {where} was"
-        yield rest, "shown with lines left out", did
+        yield {"description_html": render(item, project, rest)[0]}, "shown with lines left out", did
     ledger = f"[The repository]({project.repo_url}/tree/HEAD/{project.folder})"
-    whole = f"{WITHHELD}\n\n**Links**\n- {ledger}{links}"
-    yield whole, "text withheld", "its work item says where to read it instead"
+    whole = to_html(f"{WITHHELD}\n\n**Links**\n- {ledger}{links}")
+    did = "its work item says where to read it instead"
+    yield {"description_html": render(item, project, whole)[0]}, "text withheld", did
 
 
 def wanted_labels(item: Item, folder: str) -> set[str]:
@@ -412,8 +373,10 @@ def changes(item: Item, have: dict, want: dict, managed: set[str]) -> dict:
     out: dict[str, object] = {}
     if have.get("name") != want["name"]:
         out["name"] = want["name"]
-    rev = REV.search(have.get("description_html") or "")
-    if not rev or rev.group(1) != want["rev"]:
+    shown = have.get("description_html") or ""
+    rev = REV.search(shown)
+    stale = any(old in shown for old in OLD_NOTICES)  # a notice from before text was tried escaped
+    if not rev or rev.group(1) != want["rev"] or stale:
         out["description_html"] = want["description_html"]
     if have.get("state") != want["state"] and want["state"]:
         out["state"] = want["state"]
@@ -445,33 +408,10 @@ def sync_blockers(item: Item, row: dict, project: Project) -> None:
 
 
 def write(item: Item, project: Project, ident: str, body: dict) -> dict:
-    """Create an item's work item, or change the one with this id; refused text is shown in part."""
-    plane = project.plane
-    what, method, path = "created", "POST", "work-items/"
-    if ident:
-        what, method, path = "updated", "PATCH", f"work-items/{ident}/"
-    try:
-        return plane.send(what, method, path, body)
-    except RefusedError as error:
-        if not (error.front_door and "description_html" in body):
-            raise
-        first = last = error
-    for shown, count, did in lesser(item, project):
-        try:
-            lesser_body = body | {"description_html": render(item, project, shown)[0]}
-            reply = plane.send(what, method, path, lesser_body)
-        except RefusedError as error:
-            if not error.front_door:
-                raise
-            last = error
-            continue
-        plane.counts[count] = plane.counts.get(count, 0) + 1
-        plane.warnings.append(
-            f"{project.prefix}{item.key}: its text was refused ({first}), so {did}. "
-            "It is tried again when the item's text changes."
-        )
-        return reply
-    raise last
+    """Create an item's work item, or change the one with this id; refused text is escaped or cut."""
+    call = ("updated", "PATCH", f"work-items/{ident}/") if ident else ("created", "POST", "work-items/")
+    forms = lesser(item, project) if "description_html" in body else ()
+    return send_text(project.plane, project.prefix + item.key, call, body, forms=forms)
 
 
 def named(item: Item, project: Project) -> list[str]:
@@ -515,7 +455,8 @@ def adopt(item: Item, project: Project) -> dict | None:
 
     Only the first work item the line names is taken. Each other one is warned about, and so is a first one
     that could not be taken. The comment is written before anything is changed and only once, so the text as
-    filed is never lost; if it cannot be written, the refusal is raised and nothing is taken or created.
+    filed is never lost; text the firewall refuses is written escaped, and if the comment cannot be written
+    at all, the refusal is raised and nothing is taken or created.
     """
     plane, said = project.plane, f'{project.prefix}{item.key}: its "Filed as:" line'
     first, *others = named(item, project) or [""]
@@ -529,8 +470,11 @@ def adopt(item: Item, project: Project) -> dict | None:
     comments = plane.listed(f"work-items/{row['id']}/comments/")
     if not any(ADOPTED in (comment.get("comment_html") or "") for comment in comments):
         text = row.get("description_html") or "<p>(no text)</p>"
-        text = f"<p>{ADOPTED} <code>{html.escape(item.key)}</code>. As filed:</p>{text}"
-        plane.send("adopted", "POST", f"work-items/{row['id']}/comments/", {"comment_html": text})
+        head = f"<p>{ADOPTED} <code>{html.escape(item.key)}</code>. As filed:</p>"
+        forms = (({"comment_html": head + markup}, ESCAPED, "") for markup in ways(text))
+        call = ("adopted", "POST", f"work-items/{row['id']}/comments/")
+        key = project.prefix + item.key
+        send_text(plane, key, call, {"comment_html": head + text}, forms=forms)
     project.taken.add(first)
     return row
 

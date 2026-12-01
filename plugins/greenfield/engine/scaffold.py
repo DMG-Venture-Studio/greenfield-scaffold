@@ -50,6 +50,7 @@ TOOLKIT_PIECES = (
     "github_provision.py",
     "issue_mirror.py",
     "plane_mirror.py",
+    "plane_firewall.py",
     "mirror_run.py",
 )
 

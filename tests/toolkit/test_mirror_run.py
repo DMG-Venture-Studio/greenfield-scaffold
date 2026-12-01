@@ -107,7 +107,7 @@ def test_a_refused_item_leaves_the_run_green_with_one_issue_that_the_next_clean_
 
 def test_text_the_firewall_refuses_is_a_warning_and_not_an_issue() -> None:
     repo = Repo()
-    repo.plane.firewall = "curl -s"
+    repo.plane.firewall, repo.plane.reads_escapes = "curl -s", True  # escaping does not help, so a line is left out
     repo.ledger([dict(i, body="Proved by `curl -s example.com`.") if i["key"] == "gate:export" else i for i in LEDGER])
     result = repo.run()
     assert result.returncode == 0, result.stderr

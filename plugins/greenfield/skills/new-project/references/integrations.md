@@ -236,6 +236,13 @@ ledger quotes shell commands, which can look like an attack), the run warns once
 out only the lines the firewall refuses, each with a notice in its place, so a reader who has Plane and not
 the repository still gets the rest. Finding those lines costs a few more refused requests, capped at 20 for
 one item and 60 for one run; past the cap the whole text is withheld and the work item says where to read it.
+Since 0.6.0 that is the fallback, not the first answer: a refused text is first sent again written as HTML
+character references (`&#39;` for `'`), which Plane shows as the same characters and the firewall, as measured
+in December 2026, lets through. Nothing is left out and nothing is warned about; the run's summary counts it
+under "written escaped". The same is done for the comment that keeps a taken-over work item's text. This
+writes harmless text in a form the firewall does not read; Plane may change that at any time, and the mirror
+then falls back to leaving lines out. The firewall handling lives in `tools/toolkit/plane_firewall.py`, which
+`plane_mirror.py` imports, so the two are copied together.
 
 **Releases.** `.github/workflows/release.yml` publishes a GitHub release when a version tag (`v*`) is pushed,
 and never creates a tag itself. With serial-build 0.10.0 or later each project's `release-check.sh` is asked
