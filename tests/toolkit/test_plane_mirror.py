@@ -1,6 +1,7 @@
 """plane_mirror.py against a stand-in for Plane's API: unconfigured it makes no call, a second run writes nothing,
 each kind of drift is put right, a person's own labels are left alone, a refusal of one work item, by Plane
-or by the firewall in front of it, does not stop the others, and only the lines the firewall refuses are left out.
+or by the firewall in front of it, does not stop the others, only the lines the firewall refuses are left out,
+and a work item a person filed is taken over by the item that names it.
 Run: python -m pytest -q test_plane_mirror.py   (or: python test_plane_mirror.py)
 
 The stand-in answers the version 1 routes the script uses, in the shapes Plane's API reference gives. It has
@@ -31,6 +32,7 @@ class FakePlane:
         self.labels: list[dict] = []
         self.items: dict[str, dict] = {}
         self.blocked_by: dict[str, list[str]] = {}
+        self.comments: dict[str, list[dict]] = {}
         self.calls = 0
         self.writes: list[str] = []
         self.firewall = ""  # a write whose text holds this gets a firewall's page, as hosted Plane's front door gives
@@ -45,14 +47,26 @@ class FakePlane:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server.server_port}"
 
+    def filed(self, name: str, text: str, **more: object) -> dict:
+        """A work item a person made by hand: no external id, numbered PROJ-<n> like any other."""
+        ident = f"item-{len(self.items) + 1}"
+        row = {"id": ident, "sequence_id": len(self.items) + 1, "name": name, "description_html": text}
+        self.items[ident] = row | {"labels": [], "parent": None, "state": "state-backlog"} | more
+        return self.items[ident]
+
     def by_name(self) -> dict[str, dict]:
         return {row["name"]: row for row in self.items.values()}
 
     def names(self, row: dict) -> list[str]:
         return sorted(label["name"] for label in self.labels if label["id"] in row["labels"])
 
-    def answer(self, method: str, path: str, query: dict, body: dict) -> dict | list:
+    def answer(self, method: str, path: str, query: dict, body: dict) -> dict | list | None:
+        if "/projects/" not in path:  # the workspace's route to a work item by its identifier, PROJ-<n>
+            number = path.strip("/").rsplit("/", 1)[1].removeprefix("PROJ-")
+            return next(({"id": r["id"]} for r in self.items.values() if str(r["sequence_id"]) == number), None)
         tail = path.split("/projects/proj-1/", 1)[1].strip("/").split("/")
+        if tail == [""]:
+            return {"id": "proj-1", "identifier": "PROJ"}
         if tail == ["states"]:
             return {"results": self.states}
         if tail == ["labels"] and method == "GET":
@@ -62,12 +76,20 @@ class FakePlane:
             return self.labels[-1]
         if tail == ["work-items"] and method == "GET":
             source = query.get("external_source", [""])[0]
-            return {"results": [r for r in self.items.values() if r["external_source"] == source], "next_cursor": ""}
+            return {"results": [r for r in self.items.values() if r.get("external_source") == source], "next_cursor": ""}
         if tail == ["work-items"]:
             ident = f"item-{len(self.items) + 1}"
-            self.items[ident] = {"id": ident, "labels": [], "parent": None, "description_html": "", **body}
+            made = {"id": ident, "sequence_id": len(self.items) + 1, "labels": [], "parent": None, "description_html": ""}
+            self.items[ident] = made | body
             return self.items[ident]
         ident = tail[1]
+        if tail[2:] == ["comments"] and method == "GET":
+            return {"results": self.comments.get(ident, [])}
+        if tail[2:] == ["comments"]:
+            self.comments.setdefault(ident, []).append(body)
+            return body
+        if method == "GET" and len(tail) == 2:
+            return self.items[ident]
         if tail[2:] == ["relations"] and method == "GET":
             return {"blocked_by": self.blocked_by.get(ident, [])}
         if tail[2:] == ["relations"]:
@@ -89,7 +111,7 @@ class FakePlane:
                 body = json.loads(self.rfile.read(length)) if length else {}
                 plane.calls += 1
                 if self.command != "GET":
-                    plane.writes.append(f"{self.command} {url.path.split('/projects/proj-1/')[1]}")
+                    plane.writes.append(f"{self.command} {url.path.split('/projects/proj-1/')[-1]}")
                 if plane.odd_questions and "/work-items/0000" in url.path:
                     self.send_response(502)
                     self.send_header("Content-Type", "text/html")
@@ -107,9 +129,11 @@ class FakePlane:
                 ok = self.headers.get("X-API-Key") == "key-1" and "/workspaces/studio/" in url.path
                 status = 403 if not ok else 400 if plane.unwanted and body.get("name") == plane.unwanted else 200
                 tail = url.path.strip("/").split("/work-items/")
-                if status == 200 and len(tail) == 2 and tail[1].split("/")[0] not in plane.items:
+                if status == 200 and len(tail) == 2 and "/projects/" in url.path and tail[1].split("/")[0] not in plane.items:
                     status = 404  # no such work item: what the script's question to the firewall gets from Plane
                 out = plane.answer(self.command, url.path, parse_qs(url.query), body) if status == 200 else {"error": "no"}
+                if out is None:
+                    status, out = 404, {"error": "no such work item"}  # an identifier no work item has
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -196,6 +220,66 @@ def test_a_blocker_listed_after_the_item_it_blocks_is_set_in_the_same_run() -> N
     assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
     run(plane, later, **CONFIGURED)
     assert plane.writes == []
+
+
+def naming(body: str, key: str = "gate:export") -> list[dict]:
+    return [dict(i, body=body) if i["key"] == key else i for i in LEDGER]
+
+
+def test_an_item_that_names_a_hand_filed_work_item_takes_it_over_and_keeps_its_text_in_a_comment() -> None:
+    plane = FakePlane()
+    plane.labels.append({"id": "label-theirs", "name": "customer", "color": "#000000"})
+    theirs = plane.filed("Exports are slow", "<p>As I filed it.</p>", labels=["label-theirs"])
+    result = run(plane, naming("Asked for in PROJ-1: make exports fast."), **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    assert len(plane.items) == len(LEDGER)  # no second work item was made beside the hand-filed one
+    assert theirs["name"] == "export" and theirs["external_id"] == "./gate:export"
+    assert theirs["external_source"] == "ledger:example/repo" and theirs["state"] == "state-started"
+    assert "customer" in plane.names(theirs) and "kind:gate" in plane.names(theirs)
+    assert "make exports fast" in theirs["description_html"]
+    (comment,) = plane.comments[theirs["id"]]
+    assert "Taken over by the ledger's item <code>gate:export</code>" in comment["comment_html"]
+    assert "<p>As I filed it.</p>" in comment["comment_html"]
+    said = json.loads(result.stdout)
+    assert said["adopted"] == 1 and said["created"] == len(LEDGER) - 1
+    assert plane.blocked_by[plane.by_name()["share"]["id"]] == [theirs["id"]]
+    again = run(plane, naming("Asked for in PROJ-1: make exports fast."), **CONFIGURED)
+    assert again.returncode == 0 and plane.writes == [] and len(plane.comments[theirs["id"]]) == 1
+
+
+def test_a_named_work_item_that_is_done_or_another_mirrors_or_not_there_is_left_alone() -> None:
+    plane = FakePlane()
+    done = plane.filed("Finished already", "<p>Done.</p>", state="state-completed")
+    held = plane.filed("From GitHub", "<p>Synced.</p>", external_id="44", external_source="GITHUB")
+    for body in ("See PROJ-1.", "See PROJ-2.", "See PROJ-99.", "See OTHER-1."):
+        fresh = [dict(i, key=f"{i['key']}-{len(plane.items)}", body=body) for i in LEDGER if i["key"] == "gate:export"]
+        result = run(plane, fresh, **CONFIGURED)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["created"] == 1 and "adopted" not in json.loads(result.stdout)
+    assert done["name"] == "Finished already" and held["external_id"] == "44" and plane.comments == {}
+
+
+def test_two_items_naming_one_work_item_take_it_once() -> None:
+    plane = FakePlane()
+    theirs = plane.filed("Exports are slow", "<p>As I filed it.</p>")
+    both = [dict(i, body="From PROJ-1.") if i["kind"] == "gate" else i for i in LEDGER]
+    result = run(plane, both, **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    assert theirs["external_id"] == "./gate:sign-in" and len(plane.items) == len(LEDGER) + 1 - 1
+    assert json.loads(result.stdout)["adopted"] == 1 and len(plane.comments[theirs["id"]]) == 1
+
+
+def test_a_take_over_that_plane_refuses_is_tried_again_and_the_comment_is_written_once() -> None:
+    plane = FakePlane()
+    theirs = plane.filed("Exports are slow", "<p>As I filed it.</p>")
+    plane.unwanted = "export"
+    refused = run(plane, naming("From PROJ-1."), **CONFIGURED)
+    assert refused.returncode == 4 and "./gate:export" in refused.stderr
+    assert theirs["name"] == "Exports are slow" and len(plane.items) == len(LEDGER)  # not taken, and no second one made
+    plane.unwanted = ""
+    healed = run(plane, naming("From PROJ-1."), **CONFIGURED)
+    assert healed.returncode == 0, healed.stderr
+    assert theirs["external_id"] == "./gate:export" and len(plane.comments[theirs["id"]]) == 1
 
 
 def test_a_second_run_over_the_same_items_writes_nothing() -> None:
