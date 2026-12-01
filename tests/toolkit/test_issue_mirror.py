@@ -343,6 +343,17 @@ def test_a_filed_as_line_naming_several_takes_the_first_issue_and_warns_about_th
     assert repo.writes() == [] and "warning:" not in again.stderr  # said once, when the issue was taken
 
 
+def test_a_name_on_the_filed_as_line_that_neither_mirror_can_read_is_said_and_the_rest_still_read() -> None:
+    repo = Repo()
+    repo.seed({"title": "Exports are slow", "body": "It takes a minute.", "labels": ["intake"]})
+    items = [item("gate:fast-export", "ready", body="Filed as: #9 (intake), PROJ 12, PROJ-7, #1,")]
+    result = repo.run(items)
+    assert result.returncode == 0, result.stderr
+    assert len(repo.by_number()) == 1 and repo.by_number()[1]["title"] == "fast-export"
+    said = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
+    assert len(said) == 2 and "has '#9 (intake)', which is neither" in said[0] and "has 'PROJ 12'" in said[1]
+
+
 def test_a_filed_as_line_naming_an_issue_that_cannot_be_taken_says_why_and_opens_a_new_one() -> None:
     repo = Repo()
     repo.seed({"title": "An ordinary issue", "body": "Not in the queue.", "labels": ["bug"]})
