@@ -213,8 +213,10 @@ cannot be printed or prints nothing, items the mirror refuses (too many left at 
 Plane refuses are each a warning on the run, and one issue labelled `mirror-attention` says what went wrong
 and in which run. The next clean run closes it. One target failing does not stop the other. In Plane, one
 refused work item no longer stops the rest; and when hosted Plane's firewall turns away an item's text (a
-ledger quotes shell commands, which can look like an attack), the work item is written with a line saying
-where to read the text instead, and the run warns once.
+ledger quotes shell commands, which can look like an attack), the run warns once and, since 0.5.1, leaves
+out only the lines the firewall refuses, each with a notice in its place, so a reader who has Plane and not
+the repository still gets the rest. Finding those lines costs a few more refused requests, capped at 20 for
+one item and 60 for one run; past the cap the whole text is withheld and the work item says where to read it.
 
 **Releases.** `.github/workflows/release.yml` publishes a GitHub release when a version tag (`v*`) is pushed,
 and never creates a tag itself. With serial-build 0.10.0 or later each project's `release-check.sh` is asked

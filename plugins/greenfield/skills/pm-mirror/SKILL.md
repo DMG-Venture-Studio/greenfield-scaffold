@@ -155,7 +155,9 @@ per business** holding that business's projects. Find what exists before creatin
    read the line that starts "Plane," in the mirror step's log. Then run it for real and confirm a second run
    reports no writes. The run ends green even when Plane refuses something, so read the log and look for an
    open issue labelled `mirror-attention`: a warning that an item's "text was refused" means hosted Plane's
-   firewall turned its text away and the work item links to the repository instead, which needs no action.
+   firewall turned some of its text away. The work item shows the rest and marks each line left out (or, when
+   the lines could not be found, links to the repository instead). Neither needs action; to show the line in
+   Plane too, reword it in the ledger.
 6. **Only if asked:** connecting Plane's own GitHub integration, or its agent, is done in Plane's screens.
    They are separate from this mirror, and the mirror never needs them. Do not let Plane's integration also
    sync issues both ways for the same project: two writers would fight.
