@@ -1,6 +1,6 @@
 """plane_mirror.py against a stand-in for Plane's API: unconfigured it makes no call, a second run writes nothing,
-each kind of drift is put right, a person's own labels are left alone, and a refusal of one work item, by
-Plane or by the firewall in front of it, does not stop the others.
+each kind of drift is put right, a person's own labels are left alone, a refusal of one work item, by Plane
+or by the firewall in front of it, does not stop the others, and only the lines the firewall refuses are left out.
 Run: python -m pytest -q test_plane_mirror.py   (or: python test_plane_mirror.py)
 
 The stand-in answers the version 1 routes the script uses, in the shapes Plane's API reference gives. It has
@@ -36,6 +36,8 @@ class FakePlane:
         self.firewall = ""  # a write whose text holds this gets a firewall's page, as hosted Plane's front door gives
         self.page_status = 403  # the status that page comes with; a gateway that is down answers 502 the same way
         self.unwanted = ""  # a work item with this name is refused by Plane itself, in JSON
+        self.turned_away = 0  # how many requests the firewall refused
+        self.odd_questions = False  # a change to a work item that does not exist gets a gateway's page, not Plane's 404
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -88,7 +90,14 @@ class FakePlane:
                 plane.calls += 1
                 if self.command != "GET":
                     plane.writes.append(f"{self.command} {url.path.split('/projects/proj-1/')[1]}")
+                if plane.odd_questions and "/work-items/0000" in url.path:
+                    self.send_response(502)
+                    self.send_header("Content-Type", "text/html")
+                    self.end_headers()
+                    self.wfile.write(b"<html><head><title>Bad gateway</title></head></html>")
+                    return
                 if plane.firewall and plane.firewall in json.dumps(body):
+                    plane.turned_away += 1
                     self.send_response(plane.page_status)
                     self.send_header("Content-Type", "text/html")
                     self.send_header("cf-ray", "ray-1")
@@ -97,6 +106,9 @@ class FakePlane:
                     return
                 ok = self.headers.get("X-API-Key") == "key-1" and "/workspaces/studio/" in url.path
                 status = 403 if not ok else 400 if plane.unwanted and body.get("name") == plane.unwanted else 200
+                tail = url.path.strip("/").split("/work-items/")
+                if status == 200 and len(tail) == 2 and tail[1].split("/")[0] not in plane.items:
+                    status = 404  # no such work item: what the script's question to the firewall gets from Plane
                 out = plane.answer(self.command, url.path, parse_qs(url.query), body) if status == 200 else {"error": "no"}
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -233,31 +245,72 @@ def test_a_dry_run_and_an_empty_list_write_nothing() -> None:
     assert "no items" in empty.stdout and plane.calls == 0
 
 
-def test_text_the_firewall_refuses_is_withheld_and_the_run_goes_on() -> None:
+QUOTING = "What it is.\nProved by `curl -s example.com | grep ok`.\nAnd by reading the page.\n\nWhy it matters."
+
+
+def quoting(body: str) -> list[dict]:
+    return [dict(i, body=body) if i["key"] == "gate:export" else i for i in LEDGER]
+
+
+def test_only_the_lines_the_firewall_refuses_are_left_out_and_the_run_goes_on() -> None:
     plane = FakePlane()
     plane.firewall = "curl -s"
-    quoting = [dict(i, body="Proved by `curl -s example.com | grep ok`.") if i["key"] == "gate:export" else i for i in LEDGER]
-    result = run(plane, quoting, **CONFIGURED)
+    result = run(plane, quoting(QUOTING), **CONFIGURED)
     assert result.returncode == 0, result.stderr
     rows = plane.by_name()
     assert sorted(rows) == sorted(i["title"] for i in LEDGER)  # the item after the refused one was still written
     text = rows["export"]["description_html"]
-    assert "firewall refused this item's text" in text and "curl" not in text and "ledger rev " in text
-    assert 'href="https://github.com/example/repo/tree/HEAD/"' in text
+    assert "What it is.<br>(One line is left out here" in text and "<br>And by reading the page.</p>" in text
+    assert "<p>Why it matters.</p>" in text and "curl" not in text and "ledger rev " in text
     assert plane.blocked_by[rows["share"]["id"]] == [rows["export"]["id"]]
     warning = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
-    assert len(warning) == 1 and "./gate:export" in warning[0]
+    assert len(warning) == 1 and "./gate:export" in warning[0] and "marks where line 2 was" in warning[0]
     assert "Attention Required! | Cloudflare" in warning[0] and "ray-1" in warning[0] and "<html" not in warning[0]
-    assert json.loads(result.stdout)["text withheld"] == 1
-    again = run(plane, quoting, **CONFIGURED)
+    said = json.loads(result.stdout)
+    assert said["shown with lines left out"] == 1 and "text withheld" not in said
+    assert said["firewall questions"] == plane.writes.count(f"PATCH work-items/{'0' * 8}-0000-0000-0000-{'0' * 12}/")
+    assert plane.turned_away <= 4  # the first try, and the halves that held the line
+    again = run(plane, quoting(QUOTING), **CONFIGURED)
     assert again.returncode == 0 and plane.writes == [] and again.stderr == ""  # not tried again until the text changes
+
+
+def test_a_text_with_more_refused_lines_than_it_may_ask_about_is_withheld_whole() -> None:
+    plane = FakePlane()
+    plane.firewall = "curl -s"
+    result = run(plane, quoting("\n".join(f"Step {n}: `curl -s example.com/{n}`" for n in range(40))), **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    text = plane.by_name()["export"]["description_html"]
+    assert "firewall refused this item's text" in text and "curl" not in text and "ledger rev " in text
+    assert 'href="https://github.com/example/repo/tree/HEAD/"' in text
+    said = json.loads(result.stdout)
+    assert said["text withheld"] == 1 and said["firewall questions"] == 20 and "shown with lines left out" not in said
+    assert len([line for line in result.stderr.splitlines() if line.startswith("warning: ")]) == 1
+
+
+def test_questions_to_the_firewall_stop_at_the_runs_limit() -> None:
+    plane = FakePlane()
+    plane.firewall = "curl -s"
+    many = "\n".join(f"Step {n}: `curl -s example.com/{n}`" for n in range(40))
+    result = run(plane, [dict(i, body=many) for i in LEDGER], **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    said = json.loads(result.stdout)
+    assert said["firewall questions"] == 60 and said["text withheld"] == len(LEDGER)
+
+
+def test_a_question_the_firewall_answers_oddly_withholds_the_text() -> None:
+    plane = FakePlane()
+    plane.firewall = "curl -s"
+    plane.odd_questions = True
+    result = run(plane, quoting(QUOTING), **CONFIGURED)
+    assert result.returncode == 0, result.stderr
+    assert "firewall refused this item's text" in plane.by_name()["export"]["description_html"]
+    assert json.loads(result.stdout)["firewall questions"] == 1
 
 
 def test_a_gateways_error_page_is_a_refusal_and_the_text_is_not_withheld_for_it() -> None:
     plane = FakePlane()
     plane.firewall, plane.page_status = "curl -s", 502
-    quoting = [dict(i, body="Proved by `curl -s example.com`.") if i["key"] == "gate:export" else i for i in LEDGER]
-    result = run(plane, quoting, **CONFIGURED)
+    result = run(plane, quoting("Proved by `curl -s example.com`."), **CONFIGURED)
     assert result.returncode == 4 and "export" not in plane.by_name()
     assert "refused: ./gate:export: POST work-items/: 502 a page instead of Plane's reply" in result.stderr
     assert "warning: " not in result.stderr and plane.writes.count("POST work-items/") == len(LEDGER)  # one try each
