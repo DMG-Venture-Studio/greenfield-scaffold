@@ -193,8 +193,10 @@ asked, and nothing of the scaffold's architecture checks.
   own `project:<folder>` label, and a run closes only its own project's issues.
 - An older mirror's issues are taken over in place, found by its marker
   (`<!-- pm: project/gate|open/slug -->`): no duplicate, and nothing closed for its marker alone.
-- An open issue labelled `needs-triage` or `intake` that an item's text mentions as `#N` becomes that item's
-  issue; its original text is kept as one comment and its other labels stay.
+- An open issue labelled `needs-triage` or `intake` becomes an item's issue when the item's text says so on
+  a line of its own, `Filed as: #N`; its original text is kept as one comment and its other labels stay.
+  Since 0.5.4 only that line takes an issue over, and a `#N` anywhere else in the text is a mention. Before
+  0.5.4 the first `#N` anywhere in the text did.
 - A question that leaves the list is closed as completed; anything else that leaves is closed as not planned.
 - With the variable `PM_PROJECT` and the secret `PM_PROJECT_TOKEN`, each issue's Status on that GitHub Project
   follows its item. Without the token the Project is never called.
@@ -205,10 +207,18 @@ asked, and nothing of the scaffold's architecture checks.
 Plane's API, in the same workflow: a work item per item, found again by its external id, with state, labels,
 parent and blockers. It needs the secret `PLANE_API_KEY` and the variables `PLANE_WORKSPACE` and
 `PLANE_PROJECT`; with any unset it makes no call. GitHub and Plane are never synced with each other.
-Since 0.5.3 a ledger item whose text names a work item a person filed in that project by its identifier
-(`PROJ-12`) takes that work item over, as the GitHub mirror does for an issue named `#12`: the work item
-becomes the item's, and its text as filed is kept in a comment. Only an open work item that carries no
-external id is taken, so another integration's work items are never touched.
+A ledger item takes over a work item a person filed in that project when its text names it on the same
+line the GitHub mirror reads, `Filed as: PROJ-12`: the work item becomes the item's, and its text as filed is
+kept in a comment. Only an open work item that carries no external id is taken, so another integration's work
+items are never touched. (0.5.3 took the first `PROJ-12` anywhere in the text; since 0.5.4 only the line does.)
+
+**The `Filed as:` line, since 0.5.4.** It is one line of an item's text, starting at the first column with
+exactly `Filed as: `, followed by one or more references separated by commas: `#N` for a GitHub issue in this
+repository, `PROJ-N` for a work item in the mirrored Plane project. `Filed as: #41, PROVE-12` hands the item
+one of each. Each mirror reads only its own kind and takes the first; any further one of its kind, and a
+first one it could not take (closed, already an item's, not in the queue, held by another integration), is
+named in a warning on the run, and the item then gets an issue or work item of its own. An item with no such
+line always gets its own.
 
 **The mirror never holds a deploy, since 0.5.0.** Issues and work items are a view of the work, and a host
 that waits on a commit's checks before deploying (Railway does) would otherwise wait on that view. So the
