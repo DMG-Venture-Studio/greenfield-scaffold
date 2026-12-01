@@ -24,6 +24,7 @@ with `/greenfield:new-project`, optionally followed by a pitch.
    - the agent context and kits;
    - the CI workflow, and `.github/provision.toml`, the list of what the repository must hold on GitHub
      (labels, the rule on the default branch, environments);
+   - `secrets.yaml`, the deploy map, and its platform check's workflow;
    - for the harness, its answers and config;
    - the bootstrap prompt.
 
@@ -47,6 +48,7 @@ with `/greenfield:new-project`, optionally followed by a pitch.
 | agent-house | an agent or a model adapter | An `agent-runs` skill: traced spans, scored runs, a baseline gate. |
 | harness audit | always | `harness_audit.py`: context budgets, missing paths, duplicated text, repeated checks, as a commit gate and a weekly report. Includes the `harness-auditor` agent, the weekly workflow and `harness_issues.py`. |
 
+| deploy map | with environments | `secrets.yaml` from the intake's `deploy` block: each environment's ref, its Railway, Fly or Cloudflare targets and their keys, by name. `envmap.py` (the envmap plugin's CLI) checks it offline in `check` and at the local stage, and against the platforms in `envmap.yml`; the `envmap` skill says how to keep it true. |
 | GitHub settings and CI | always | A CI job named `check` generated from the checks; `github_provision.py`, which applies the manifest with `gh` and reports drift. No required review while one person works in the repository. |
 | issue mirror | with serial-build 0.9.0 or later | `issue_mirror.py`: the roadmap's stages, gates and open questions as GitHub issues, one way, off until a repository variable turns it on. `plane_mirror.py` puts the same items in a Plane project when its key and project are configured. `mirror_run.py` runs both and always ends green, so no deploy waits on the mirror; what went wrong is a warning and one issue labelled `mirror-attention`. |
 | the same for an existing repository | `/greenfield:pm-mirror` | `engine/adopt.py` installs the mirror, its workflow, two issue forms and the manifest into a repository that already exists, and takes over an older mirror's issues in place. |

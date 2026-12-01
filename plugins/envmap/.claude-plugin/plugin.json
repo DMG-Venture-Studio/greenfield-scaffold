@@ -1,0 +1,9 @@
+{
+  "name": "envmap",
+  "version": "0.1.0",
+  "description": "secrets.yaml: every environment, the git ref that deploys it, and the keys each Railway, Fly or Cloudflare target needs, checked offline in a pre-commit hook and against the platforms in CI. A uv CLI (init, doctor, list, check), a skill, and a read-only MCP server.",
+  "author": { "name": "DMG Venture Studio" },
+  "repository": "https://github.com/DMG-Venture-Studio/greenfield-scaffold",
+  "license": "MIT",
+  "keywords": ["secrets", "deploy", "railway", "fly", "cloudflare", "ci", "pre-commit"]
+}

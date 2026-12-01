@@ -7,7 +7,14 @@ import textwrap
 
 from intake import Project
 
-DEV_DEPENDENCIES = ("ruff==0.16.10", "import-linter==2.15", "pyrefly==1.3.2", "pytest==9.1.1", "deptry==0.25.1")
+DEV_DEPENDENCIES = (
+    "ruff==0.16.10",
+    "import-linter==2.15",
+    "pyrefly==1.3.2",
+    "pytest==9.1.1",
+    "deptry==0.25.1",
+    "types-pyyaml==6.0.12.20261103",  # pyrefly reads tools/toolkit/envmap.py; uv gives it PyYAML when it runs
+)
 
 ROLE_DOCS = {
     "ops": "The {noun}'s operations, one function each, named {noun}_<verb>: {ops}.",

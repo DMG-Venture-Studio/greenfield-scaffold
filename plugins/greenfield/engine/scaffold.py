@@ -31,6 +31,7 @@ sys.path.insert(0, str(HERE))
 import backend  # noqa: E402
 import bootstrap  # noqa: E402
 import delivery  # noqa: E402
+import deploy_map  # noqa: E402
 import docs  # noqa: E402
 import harness  # noqa: E402
 import kits  # noqa: E402
@@ -39,7 +40,7 @@ import spec  # noqa: E402
 import web  # noqa: E402
 from intake import IntakeError, Project, load  # noqa: E402
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 TOOLKIT = HERE / "toolkit"
 IGNORABLE = {".git", ".DS_Store"}
 TOOLKIT_PIECES = (
@@ -51,6 +52,7 @@ TOOLKIT_PIECES = (
     "issue_mirror.py",
     "plane_mirror.py",
     "mirror_run.py",
+    "envmap.py",
 )
 
 
@@ -93,7 +95,7 @@ def build(p: Project, intake_path: Path, doc_paths: list[Path], stage: Path) -> 
     briefs, _ = brief_names(p.date, doc_paths)
     out: dict[str, str] = {"project-spec.toml": spec.render(p)}
     out |= backend.files(p) | web.files(p) | docs.files(p, briefs) | harness.files(p) | kits.files(p)
-    out |= delivery.files(p)
+    out |= delivery.files(p) | deploy_map.files(p)
     out["plants.toml"] = plants.render(p)
     for name in TOOLKIT_PIECES:
         out[f"tools/toolkit/{name}"] = (TOOLKIT / name).read_text()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import commands
 import delivery
+import deploy_map
 from intake import Project
 
 FACTORY_REF = "8af1165"
@@ -155,7 +156,26 @@ def _settings(p: Project) -> str:
         f"`by hand` line it prints to {owner}, who sets it in the repository's settings; do not report those as done. "
         "Then prove the rule the way every check is proven: push a branch with one planted violation, open a pull "
         f"request, show its `{delivery.CHECK_JOB}` run failing and `gh pr merge` refused, then close the pull request "
-        f"and delete the branch.{mirror}"
+        f"and delete the branch.{mirror}{_platform_tokens(p)}"
+    )
+
+
+def _platform_tokens(p: Project) -> str:
+    """The deploy map's platform check needs read-only tokens as repository secrets, which only a person mints."""
+    if not p.deploy:
+        return ""
+    owner = p.owner_name or "the owner"
+    if not deploy_map.envmap().parse(p.deploy).targets():
+        return (
+            " `secrets.yaml` names the environments and their refs but no targets yet; the `envmap` skill says how "
+            "to add them, and its platform check stays idle until then."
+        )
+    return (
+        f" Last, the deploy map's platform check: `{deploy_map.COMMAND} doctor` lists each platform token "
+        "`.github/workflows/envmap.yml` reads. Give the list to "
+        f"{owner}, who mints each one read-only where the platform allows and sets it with `gh secret set NAME`. "
+        "Never ask for, paste or handle a token's value. Until they are set, its `platforms` job fails with "
+        "`TOKEN_MISSING`; report that as waiting on a person, not as done."
     )
 
 

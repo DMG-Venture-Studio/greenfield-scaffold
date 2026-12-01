@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from intake import Project
@@ -15,6 +16,16 @@ Apache License 2.0 in LICENSE beside this file. It is vendored rather than insta
 marketplace entry fails to install on Claude Code 2.1.294 ("source: Invalid input"); the skill itself loads
 fine. Replace this copy with the plugin once the upstream entry is fixed.
 """
+
+
+# The envmap plugin's skill, as a project skill: the plugin-only parts (its MCP tools, `init`) dropped, and the
+# CLI named where the scaffold vendors it. tests/envmap/test_vendored.py holds the template equal to the plugin's.
+PLUGIN_ONLY = re.compile(r"<!-- plugin -->\n.*?<!-- /plugin -->\n\n?", re.DOTALL)
+
+
+def envmap_skill() -> str:
+    text = PLUGIN_ONLY.sub("", (HERE / "templates" / "skills" / "envmap.md").read_text())
+    return text.replace("uv run tools/envmap.py", "uv run tools/toolkit/envmap.py")
 
 
 AUDIT = HERE / "templates" / "harness-audit"
@@ -60,4 +71,6 @@ def files(p: Project) -> dict[str, str]:
             for key, value in values.items():
                 text = text.replace(key, value)
             out[f".claude/skills/{name}/SKILL.md"] = text
+    if p.deploy:
+        out[".claude/skills/envmap/SKILL.md"] = envmap_skill()
     return out

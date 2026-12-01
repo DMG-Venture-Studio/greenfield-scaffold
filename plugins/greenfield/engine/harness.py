@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import commands
+import deploy_map
 import docs
 from intake import Project
 
@@ -197,6 +198,8 @@ def config(p: Project) -> dict[str, object]:
             "run": f"{contracts} && uv run pyrefly check && uv run deptry src && uv run pytest -q",
         },
     ]
+    if p.deploy:  # any committed file can carry a key, so the leak scan watches the whole tree
+        on_stop.append({"name": "deploy map", "paths": ["**"], "run": deploy_map.OFFLINE})
     generated: list[dict[str, str]] = [{"path": "contracts.toml", "regenerate": commands.render_cmd(p, check=False)}]
     if p.web:
         on_edit.append({"name": "web lint", "paths": ["web/src/*"], "run": 'cd web && npx biome lint "../$SB_FILE"'})

@@ -9,6 +9,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import deploy_map
+
 PY_SURFACES = ("cli", "http", "mcp", "jobs", "agent_tools")
 ALL_SURFACES = (*PY_SURFACES, "web")
 ROLES = ("ops", "render", "rules", "store", "model")
@@ -141,6 +143,8 @@ class Project:
     people: tuple[Person, ...] = ()
     sources: tuple[str, ...] = ()
     environments: tuple[str, ...] = ENVIRONMENTS
+    # secrets.yaml as data: each environment's ref and targets, and the keys; empty when there are no environments
+    deploy: dict[str, object] = field(default_factory=dict)
 
     @property
     def py_surfaces(self) -> tuple[str, ...]:
@@ -460,6 +464,7 @@ def load(path: Path) -> Project:
     repo = _repo(raw.get("repo", {}), problems)
     people = _people(raw.get("people", []), problems)
     sources, environments = _delivery(raw.get("delivery", {}), problems)
+    deploy = deploy_map.data(raw.get("deploy"), environments, problems)
     driver = _text(externals, "database_driver") or DATABASES.get(database)
     _homes(driver, adapters, frameworks, problems)
     problems += [
@@ -498,4 +503,5 @@ def load(path: Path) -> Project:
         people=tuple(people),
         sources=tuple(sources),
         environments=tuple(environments),
+        deploy=deploy,
     )

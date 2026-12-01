@@ -1,7 +1,7 @@
 {
   "name": "greenfield",
-  "version": "0.5.6",
-  "description": "Scaffold a greenfield Claude Code project from a confirmed spec: nouns, roles and one operation catalog; starter checks (ruff ALL, pyrefly, import contracts rendered from the spec, deptry, and for a front end dependency-cruiser, ls-lint and Biome) each proven by a planted violation; the GitHub repository; and the first Claude Code session's prompt. Optional serial-build harness, agent-skills and factory, with the CLI, MCP and agent kits the spec calls for.",
+  "version": "0.6.0",
+  "description": "Scaffold a greenfield Claude Code project from a confirmed spec: nouns, roles and one operation catalog; starter checks (ruff ALL, pyrefly, import contracts rendered from the spec, deptry, and for a front end dependency-cruiser, ls-lint and Biome) each proven by a planted violation; secrets.yaml, the deploy map of environments, git refs, platform targets and key names, checked offline and against Railway, Fly or Cloudflare; the GitHub repository; and the first Claude Code session's prompt. Optional serial-build harness, agent-skills and factory, with the CLI, MCP and agent kits the spec calls for.",
   "author": {
     "name": "DMG Venture Studio"
   },

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import deploy_map
 from intake import Project
 
 
@@ -34,6 +35,7 @@ def lines(p: Project) -> list[tuple[str, str]]:
         ("uv run deptry src", "dependencies"),
         ("uv run pytest", "tests"),
         ("uv run python tools/toolkit/harness_audit.py --gate", "context budgets"),
+        *([(deploy_map.OFFLINE, "the deploy map, keys kept out of the tree")] if p.deploy else []),
         ("uv run python tools/toolkit/prove_checks.py plants-contracts.toml", "contract plants, rendered"),
         ("uv run python tools/toolkit/prove_checks.py plants.toml", "plants"),
     ]
@@ -57,7 +59,7 @@ def _staged(p: Project, rows: list[Check]) -> list[Check]:
         "Debt ratchet": "commit, CI",
         "Plants": "weekly in CI; push when a check changes",
     }
-    keep = {"Harness", "No bypass", "Web dead code", "MCP legibility", "Agent runs"}
+    keep = {"Harness", "No bypass", "Web dead code", "MCP legibility", "Agent runs", "Deploy map, platforms"}
     return [
         row
         if row.dimension in keep
@@ -159,6 +161,25 @@ def checks(p: Project) -> list[Check]:
             "to build",
         ),
     ]
+    if p.deploy:
+        out[8:8] = [
+            Check(
+                "Deploy map",
+                "`secrets.yaml` names each environment's ref, targets and keys; no vendor key or `.env` file in "
+                "the tree; each deploying workflow starts only on its environment's ref",
+                f"`{deploy_map.OFFLINE}`",
+                "commit, push",
+                "starter",
+            ),
+            Check(
+                "Deploy map, platforms",
+                "each target holds exactly its declared keys, one value per key within an environment and another "
+                "across environments, and deploys from its environment's branch",
+                "the `platforms` job of `.github/workflows/envmap.yml`, with read-only platform tokens as secrets",
+                "push, nightly",
+                "starter",
+            ),
+        ]
     if p.database != "none":
         out.insert(
             8,

@@ -105,6 +105,11 @@ Ask in one or two rounds:
 - **Inbound reports.** Which outside services will file reports as issues: an error tracker, the deploy
   platform (`sentry`, `railway`). Each becomes a `source:` label beside `needs-triage`, the label of the
   shared queue. None is fine; they can be added to the manifest later.
+- **Where it runs.** Per environment (staging from `main`, production from a `v*` tag), each place it
+  deploys: a Railway service, a Fly app or a Cloudflare Worker, by role (`web`, `worker`). Then the keys
+  each role reads, by name. Never ask for a value. This becomes the intake's `deploy` block and
+  `secrets.yaml`; "not decided yet" is fine, and leaves the file with environments only. Railway in
+  production is refused: it deploys only from branches, so a tag needs a deploying workflow first.
 - **Add-ons**, explained from `references/integrations.md`:
   - serial-build, the harness: recommended when one person will run each slice and accept it;
   - agent-skills: recommended;

@@ -281,6 +281,37 @@ because the engine has already added `origin`.
 Not proven: issue types and typed fields (not built), and what an organisation-level rule of the same name
 would do to the script's lookup.
 
+## The deploy map (always, when there are environments)
+
+The `envmap` plugin in this marketplace, vendored: `tools/toolkit/envmap.py` is its CLI, byte for byte, and
+`.claude/skills/envmap/` its skill without the plugin-only parts.
+
+**What it does.** `secrets.yaml` names each environment, the git ref that deploys it (staging `main`,
+production `v*` unless the intake says otherwise), where it runs (Railway services, Fly apps, Cloudflare
+Workers) and the keys each of those needs. Names only; values stay on the platforms.
+- Offline, at the project's one local stage and as a step of `check` in CI: the map's schema, a vendor key's
+  shape or a `.env` file anywhere git would commit, and each deploying workflow starting only on its
+  environment's ref.
+- Against the platforms, in `.github/workflows/envmap.yml` on every push and nightly, with read-only tokens
+  kept as repository secrets: each declared key present and nothing undeclared; one value per key within an
+  environment and a different one across environments, compared by salted hash in memory; each Railway
+  service and Cloudflare build deploying from the environment's branch.
+
+**How it fits.** The intake's `deploy` block fills the map; without it the map has environments only. It runs
+as `uv run tools/toolkit/envmap.py`, so uv gives it PyYAML from its inline metadata and the project does not
+depend on PyYAML (`types-pyyaml` is a dev dependency, for pyrefly). Four plants prove the offline check, five
+once a target is declared. The scaffold writes no deploy workflow, so it refuses a target that would need one:
+Railway in a tag environment, or a `deployed_by` naming a workflow that does not exist yet.
+
+**What it cannot do.** Mint or set a value; that stays a person's job on the platform. Cloudflare secrets are
+write-only and Fly's digest is keyed, so values there are checked by name only (`KEY_UNVERIFIED`). Fly's
+deploy-source API is experimental; Cloudflare's build branch needs a user-owned token.
+
+Proven on 30 November 2026 against one local server answering as Railway's GraphQL API, Fly's Machines and
+deployments APIs and Cloudflare's Workers and Builds APIs, in the shapes their documentation gives: every
+kind of drift is found with its own code, no value reaches any output, and access failures exit 4, 75 or 78.
+Not yet run against the real platforms with real tokens.
+
 ## Kits (automatic, from the spec)
 
 | Kit | When | What goes in the project | Proven |

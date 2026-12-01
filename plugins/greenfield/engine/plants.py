@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import json
 
+import deploy_map
 from intake import Project
 from kits import ALWAYS_LOADED_BUDGET
 
 BLOAT = ALWAYS_LOADED_BUDGET // len("Every word here loads. ") + 1  # one rule alone breaks the budget
+# The planted key is written into this file with its hyphen as a TOML escape, so the file itself never holds the
+# shape the leak scan looks for; prove_checks decodes it, and the planted file does.
+LEAK_PREFIX = "sk-ant-"
+LEAK_ESCAPED = "sk\\u002dant-"
+DEPLOY_CHECK = f"""
+[[check]]
+name = "deploy-map"
+run = {json.dumps(deploy_map.OFFLINE.split())}
+"""
 
 HEAD = """\
 # The planted violations for the Python side: one per rule that matters, each with the check that must
@@ -72,7 +82,7 @@ run = ["uv", "run", "python", "tools/toolkit/harness_audit.py", "--gate"]
 [[check]]
 name = "tests"
 run = ["uv", "run", "pytest", "-q"]
-"""
+""" + (DEPLOY_CHECK if p.deploy else "")
 
 
 def _contract_plants(p: Project) -> list[str]:
@@ -289,6 +299,49 @@ def _code_plants(p: Project) -> list[str]:
     ]
 
 
+def _deploy_plants(p: Project) -> list[str]:
+    """The deploy map's check: a key in the tree, a committable env file, a malformed map, an undeclared deploy."""
+    model = f"src/{p.package}/{p.first_noun.name}/model.py"
+    key = f'\nPLANTED = "{LEAK_PREFIX}api03-{"x" * 90}"\n'
+    out = [
+        _plant(
+            "a vendor key in a committed file", [(model, "append", key)], "deploy-map", "looks like a key for"
+        ).replace(LEAK_PREFIX, LEAK_ESCAPED),
+        _plant(
+            "an env file git would commit",
+            [(".gitignore", "append", "!.env\n"), (".env", "create", "PLANTED=1\n")],
+            "deploy-map",
+            "an env file git would commit",
+        ),
+        _plant(
+            "a key naming a target no environment has",
+            [("secrets.yaml", "append", "  PLANTED_KEY:\n    targets: [nowhere]\n")],
+            "deploy-map",
+            "is not a target of any environment",
+        ),
+        _plant(
+            "a section of the map written twice, which YAML would silently merge",
+            [("secrets.yaml", "append", "environments:\n  staging:\n    branch: main\n")],
+            "deploy-map",
+            "appears twice",
+        ),
+    ]
+    line = deploy_map.deploy_line(p)
+    if line:
+        jobs = f"jobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: {line}\n"
+        workflow = f"name: planted\non:\n  push:\n{jobs}"
+        out.append(
+            _plant(
+                "a workflow deploying a target the map does not say it deploys",
+                [(".github/workflows/planted-deploy.yml", "create", workflow)],
+                "deploy-map",
+                "says nothing does",
+            )
+        )
+    return out
+
+
 def render(p: Project) -> str:
     """The whole plants file for the Python side."""
-    return HEAD + _checks(p) + "\n" + "\n".join(_contract_plants(p) + _code_plants(p))
+    plants = _contract_plants(p) + _code_plants(p) + (_deploy_plants(p) if p.deploy else [])
+    return HEAD + _checks(p) + "\n" + "\n".join(plants)

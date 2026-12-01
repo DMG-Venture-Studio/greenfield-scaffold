@@ -306,6 +306,8 @@ def gitignore(p: Project) -> str:
         ".ruff_cache/",
         ".import_linter_cache/",
         ".env",
+        ".env.*",
+        "!.env.example",
         ".DS_Store",
         ".claude/settings.local.json",
     ]
