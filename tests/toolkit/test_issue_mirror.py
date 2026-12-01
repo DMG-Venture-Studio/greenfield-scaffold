@@ -300,7 +300,7 @@ def test_a_forerunners_issues_are_taken_over_in_place_never_duplicated() -> None
     assert repo.writes() == []
 
 
-def test_a_queue_issue_an_items_filed_as_line_names_becomes_that_items_issue() -> None:
+def test_an_open_issue_an_items_filed_as_line_names_becomes_that_items_issue() -> None:
     repo = Repo()
     repo.seed(
         {"title": "Exports are slow", "body": "It takes a minute.", "labels": ["needs-triage", "customer"]},
@@ -356,7 +356,7 @@ def test_a_name_on_the_filed_as_line_that_neither_mirror_can_read_is_said_and_th
 
 def test_a_filed_as_line_naming_an_issue_that_cannot_be_taken_says_why_and_opens_a_new_one() -> None:
     repo = Repo()
-    repo.seed({"title": "An ordinary issue", "body": "Not in the queue.", "labels": ["bug"]})
+    repo.seed({"title": "Fixed last week", "body": "Done with.", "labels": ["intake"], "closed": True})
     items = [
         item("gate:tidy", "ready", body="Filed as: #1"),
         item("gate:gone", "ready", body="Filed as: #99"),
@@ -364,10 +364,23 @@ def test_a_filed_as_line_naming_an_issue_that_cannot_be_taken_says_why_and_opens
     result = repo.run(items)
     assert result.returncode == 0, result.stderr
     after = repo.by_number()
-    assert len(after) == 3 and after[1]["body"] == "Not in the queue." and after[1]["comments"] == []
+    assert len(after) == 3 and after[1]["body"] == "Done with." and after[1]["comments"] == []
     said = [line for line in result.stderr.splitlines() if line.startswith("warning: ")]
-    assert len(said) == 2 and "names #1, which is not labelled intake or needs-triage" in said[0]
+    assert len(said) == 2 and "names #1, which is closed" in said[0]
     assert "names #99, which is not an issue in this repository" in said[1]
+    again = [item("gate:late", "ready", body="Filed as: #2")]  # #2 is gate:tidy's own issue by now
+    result = repo.run(items + again)
+    assert "names #2, which is already an item's issue" in result.stderr and len(repo.by_number()) == 4
+
+
+def test_an_issue_with_no_queue_label_is_taken_over_all_the_same() -> None:
+    repo = Repo()
+    repo.seed({"title": "A blank issue", "body": "Filed with no form.", "labels": ["bug"]})
+    result = repo.run([item("gate:tidy", "ready", body="Filed as: #1")])
+    assert result.returncode == 0 and "warning:" not in result.stderr, result.stderr
+    (taken,) = repo.by_number().values()
+    assert taken["title"] == "tidy" and "Filed with no form." in taken["comments"][0]
+    assert sorted(taken["labels"]) == ["bug", "kind:gate", "ledger", "state:ready"]
 
 
 def test_the_project_board_follows_the_items_only_with_its_own_token() -> None:
