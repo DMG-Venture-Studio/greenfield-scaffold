@@ -373,6 +373,16 @@ def test_a_filed_as_line_naming_an_issue_that_cannot_be_taken_says_why_and_opens
     assert "names #2, which is already an item's issue" in result.stderr and len(repo.by_number()) == 4
 
 
+def test_the_runners_own_attention_issue_is_never_taken_over() -> None:
+    repo = Repo()
+    repo.seed({"title": "The ledger mirror needs attention", "body": "Plane refused.", "labels": ["mirror-attention"]})
+    result = repo.run([item("gate:tidy", "ready", body="Filed as: #1")])
+    assert result.returncode == 0, result.stderr
+    after = repo.by_number()
+    assert len(after) == 2 and after[1]["body"] == "Plane refused." and after[1]["comments"] == []
+    assert "names #1, which is the mirror's own attention issue" in result.stderr
+
+
 def test_an_issue_with_no_queue_label_is_taken_over_all_the_same() -> None:
     repo = Repo()
     repo.seed({"title": "A blank issue", "body": "Filed with no form.", "labels": ["bug"]})
