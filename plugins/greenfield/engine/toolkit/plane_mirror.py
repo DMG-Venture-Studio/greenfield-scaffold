@@ -457,7 +457,7 @@ def write(item: Item, project: Project, ident: str, body: dict) -> dict:
 
 
 def apply(item: Item, project: Project, max_new: int) -> bool:
-    """Create or update one item's work item and its blockers; False when it must wait for a later run."""
+    """Create or update one item's work item; False when it must wait for a later run."""
     plane, want = project.plane, wanted(item, project)
     row = project.held.get(project.prefix + item.key)
     if row is None:
@@ -467,10 +467,9 @@ def apply(item: Item, project: Project, max_new: int) -> bool:
         new |= {"external_id": project.prefix + item.key, "external_source": project.source}
         row = write(item, project, "", new) or {"id": ""}
         project.ids[item.key] = row.get("id", "")
+        project.held[project.prefix + item.key] = row
     elif diff := changes(item, row, want, project.managed()):
         write(item, project, row["id"], diff)
-    if row.get("id"):
-        sync_blockers(item, row, project)
     return True
 
 
@@ -481,6 +480,18 @@ def attempt(item: Item, project: Project, max_new: int) -> bool:
     except RefusedError as error:
         project.plane.refused.append(f"{project.prefix}{item.key}: {error}")
         return True  # not waiting for room: the next run tries it again and says so again if it is refused
+
+
+def link(items: list[Item], project: Project) -> None:
+    """Set every item's blockers once each item has its work item: an item may name one listed after it."""
+    for item in items:
+        row = project.held.get(project.prefix + item.key) or {}
+        if not row.get("id"):
+            continue  # not written in this run: refused, waiting for room, or a dry run
+        try:
+            sync_blockers(item, row, project)
+        except RefusedError as error:
+            project.plane.refused.append(f"{project.prefix}{item.key}: its blockers: {error}")
 
 
 def retire(items: list[Item], project: Project, limit: int) -> int:
@@ -508,6 +519,7 @@ def mirror(items: list[Item], plane: Plane, folder: str, limits: tuple[int, int]
     project = load(plane, folder, items)
     # Parents come first in the list, so they exist before their children.
     waiting = sum(1 for item in items if not attempt(item, project, limits[0]))
+    link(items, project)
     waiting += retire(items, project, limits[1])
     refused = {"refused": len(plane.refused)} if plane.refused else {}
     return plane.counts | refused | {"waiting for a later run": waiting}
