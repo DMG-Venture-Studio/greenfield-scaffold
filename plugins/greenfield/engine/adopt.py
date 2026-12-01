@@ -35,7 +35,7 @@ sys.path.insert(0, str(HERE))
 import pm  # noqa: E402
 
 TOOLKIT = HERE / "toolkit"
-PIECES = ("issue_mirror.py", "plane_mirror.py", "mirror_run.py", "github_provision.py")
+PIECES = ("issue_mirror.py", "plane_mirror.py", "plane_firewall.py", "mirror_run.py", "github_provision.py")
 SKIPPED = {".git", "node_modules", ".venv", "worktrees", "__pycache__"}
 FORERUNNER = "tools/pm/pm_mirror.py"
 

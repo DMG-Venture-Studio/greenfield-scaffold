@@ -25,6 +25,7 @@ PIECES = {
     "tools/toolkit/github_provision.py",
     "tools/toolkit/issue_mirror.py",
     "tools/toolkit/mirror_run.py",
+    "tools/toolkit/plane_firewall.py",
     "tools/toolkit/plane_mirror.py",
 }
 

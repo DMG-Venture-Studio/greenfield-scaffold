@@ -171,6 +171,7 @@ on:
       - "**/.claude/serial-build.json"
       - "tools/toolkit/issue_mirror.py"
       - "tools/toolkit/plane_mirror.py"
+      - "tools/toolkit/plane_firewall.py"
       - "tools/toolkit/mirror_run.py"
       - ".github/workflows/ledger-issues.yml"
   workflow_dispatch:
