@@ -5,7 +5,8 @@ depends_on, fields, links, body. Whatever keeps the project's ledger prints them
 the ledger's format. Each item becomes one issue, found again by a hidden comment in its body that holds a
 hash of the item's key. Issues this script owns carry the label "ledger", and it lists and touches no others,
 with one exception: an item whose text has a line of its own reading "Filed as: #N" takes over issue N when
-that issue is open and labelled for the queue (intake or needs-triage), its original text kept as a comment.
+that issue is open and no item's already, whatever its labels, its original text kept as a comment and its
+queue label (intake or needs-triage) taken off.
 A #N anywhere else in the text is a mention and takes nothing over. The line may name several, separated by
 commas, and work items in Plane among them (PROJ-12), which plane_mirror.py reads: this script takes the first
 #N and warns about each other one, about a first one it could not take, and about any name on the line that
@@ -50,7 +51,7 @@ ANSWERED_KINDS = frozenset(
 )  # an item of these kinds is done, not dropped, when it leaves the list
 QUEUE_LABELS = frozenset(
     {"intake", "needs-triage"}
-)  # an unowned issue so labelled may be taken over by an item
+)  # how a person's issue says it waits to be planned; taken off when an item takes the issue over
 MANAGED_PREFIXES = ("kind:", "state:")
 LABEL_COLOURS = {OWNED: "0052cc", "kind:": "bfd4f2", "state:": "ededed", "project:": "bfdadc"}
 MARK = re.compile(r"<!-- ledger-item v1 id=([0-9a-f]{12}) key=\S* -->")
@@ -314,8 +315,12 @@ def filed_as(body: str) -> tuple[list[int], list[str]]:
     return issues, [ref for ref in refs if ref and not (ISSUE_REF.fullmatch(ref) or PLANE_REF.fullmatch(ref))]
 
 
-def queued(number: int, taken: set[int]) -> tuple[Issue | None, str]:
-    """The issue with this number when an item may take it over, or else why it may not."""
+def unheld(number: int, taken: set[int]) -> tuple[Issue | None, str]:
+    """The issue with this number when an item may take it over, or else why it may not.
+
+    Any open issue no item holds may be taken: the "Filed as: " line is the author saying so, and no label
+    is asked for on top of it.
+    """
     if number in taken:
         return None, "another item took over in this run"
     view = ["gh", "issue", "view", str(number), "--json", FIELDS]
@@ -327,13 +332,11 @@ def queued(number: int, taken: set[int]) -> tuple[Issue | None, str]:
         return None, "is closed"
     if MARK.search(issue.body) or OLD_MARK.search(issue.body):
         return None, "is already an item's issue"
-    if not issue.labels & QUEUE_LABELS:
-        return None, f"is not labelled {' or '.join(sorted(QUEUE_LABELS))}"
     return issue, ""
 
 
 def adopt(item: Item, taken: set[int], out: Outbox) -> Issue | None:
-    """The queue issue an item's "Filed as: " line names, its own text kept as a comment; None when none.
+    """The open issue an item's "Filed as: " line names, its own text kept as a comment; None when none.
 
     Only the first issue the line names is taken. Each other one is warned about, and so are a first one
     that could not be taken and a name neither mirror can read, so nothing on the line is passed over without
@@ -348,7 +351,7 @@ def adopt(item: Item, taken: set[int], out: Outbox) -> Issue | None:
         warn(f"{said} also names #{number}; only the first, #{first}, is taken over")
     if not first:
         return None
-    issue, why = queued(first, taken)
+    issue, why = unheld(first, taken)
     if issue is None:
         warn(f"{said} names #{first}, which {why}, so the item gets an issue of its own")
         return None

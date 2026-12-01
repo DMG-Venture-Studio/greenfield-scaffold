@@ -193,8 +193,10 @@ asked, and nothing of the scaffold's architecture checks.
   own `project:<folder>` label, and a run closes only its own project's issues.
 - An older mirror's issues are taken over in place, found by its marker
   (`<!-- pm: project/gate|open/slug -->`): no duplicate, and nothing closed for its marker alone.
-- An open issue labelled `needs-triage` or `intake` becomes an item's issue when the item's text says so on
-  a line of its own, `Filed as: #N`; its original text is kept as one comment and its other labels stay.
+- An open issue becomes an item's issue when the item's text says so on a line of its own, `Filed as: #N`;
+  its original text is kept as one comment, its `needs-triage` or `intake` label comes off and its other
+  labels stay. Since 0.5.6 the issue needs no label to be taken: the line is enough. Before, only an issue
+  labelled `needs-triage` or `intake` was taken, and any other got a duplicate beside it.
   Since 0.5.4 only that line takes an issue over, and a `#N` anywhere else in the text is a mention. Before
   0.5.4 the first `#N` anywhere in the text did.
 - A question that leaves the list is closed as completed; anything else that leaves is closed as not planned.
@@ -216,7 +218,7 @@ items are never touched. (0.5.3 took the first `PROJ-12` anywhere in the text; s
 exactly `Filed as: `, followed by one or more references separated by commas: `#N` for a GitHub issue in this
 repository, `PROJ-N` for a work item in the mirrored Plane project. `Filed as: #41, PROVE-12` hands the item
 one of each. Each mirror reads only its own kind and takes the first; any further one of its kind, and a
-first one it could not take (closed, already an item's, not in the queue, held by another integration), is
+first one it could not take (closed, already an item's, held by another integration, not there), is
 named in a warning on the run, and the item then gets an issue or work item of its own. An item with no such
 line always gets its own. Since 0.5.5 a name on the line that is neither form (`PROJ 12`, `#41 (intake)`) is
 named in a warning too, by the GitHub mirror, and the rest of the line is still read.
