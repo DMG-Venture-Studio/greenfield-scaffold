@@ -196,7 +196,9 @@ asked, and nothing of the scaffold's architecture checks.
 - An open issue becomes an item's issue when the item's text says so on a line of its own, `Filed as: #N`;
   its original text is kept as one comment, its `needs-triage` or `intake` label comes off and its other
   labels stay. Since 0.5.6 the issue needs no label to be taken: the line is enough. Before, only an issue
-  labelled `needs-triage` or `intake` was taken, and any other got a duplicate beside it.
+  labelled `needs-triage` or `intake` was taken, and any other got a duplicate beside it. The one open issue
+  never taken is the mirror's own, labelled `mirror-attention` (since 0.5.7): the runner closes that issue on
+  its next clean run, which would close the item's issue with it.
   Since 0.5.4 only that line takes an issue over, and a `#N` anywhere else in the text is a mention. Before
   0.5.4 the first `#N` anywhere in the text did.
 - A question that leaves the list is closed as completed; anything else that leaves is closed as not planned.

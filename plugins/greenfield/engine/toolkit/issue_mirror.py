@@ -64,6 +64,7 @@ FILED_AS = re.compile(r"^Filed as: (.+)$", re.MULTILINE)  # the line that names 
 ISSUE_REF = re.compile(r"#(\d+)")
 PLANE_REF = re.compile(r"[A-Z][A-Z0-9]*-\d+")  # a Plane work item, such as PROJ-12: plane_mirror.py's to read
 ADOPTED = "<!-- ledger-adopted -->"
+ATTENTION = "mirror-attention"  # mirror_run.py's own issue, which it closes on a clean run: never an item's
 KEPT = "<!-- ledger-kept -->"
 OLD_FOOTER = re.compile(r"\n+---\n<sub>Mirrored from ")  # where the forerunner's own footer began
 OLD_STAGE_LINE = re.compile(r"\A\*\*Stage:\*\*[^\n]*\n+")  # the line it put above a gate's text
@@ -319,7 +320,7 @@ def unheld(number: int, taken: set[int]) -> tuple[Issue | None, str]:
     """The issue with this number when an item may take it over, or else why it may not.
 
     Any open issue no item holds may be taken: the "Filed as: " line is the author saying so, and no label
-    is asked for on top of it.
+    is asked for on top of it. The one issue never taken is the runner's own, which it closes by its label.
     """
     if number in taken:
         return None, "another item took over in this run"
@@ -332,6 +333,8 @@ def unheld(number: int, taken: set[int]) -> tuple[Issue | None, str]:
         return None, "is closed"
     if MARK.search(issue.body) or OLD_MARK.search(issue.body):
         return None, "is already an item's issue"
+    if ATTENTION in issue.labels:
+        return None, "is the mirror's own attention issue"
     return issue, ""
 
 
